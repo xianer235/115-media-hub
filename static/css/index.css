@@ -16044,6 +16044,206 @@
 
         .scraper-prompt-actions { margin-top: 0.85rem; }
 
+        .scraper-share-shell { width: min(480px, 100%); }
+
+        .scraper-share-form {
+            margin-top: 0.85rem;
+            display: grid;
+            gap: 0.7rem;
+        }
+
+        .scraper-share-field {
+            display: grid;
+            gap: 0.3rem;
+        }
+
+        .scraper-share-label {
+            color: #94a3b8;
+            font-size: 0.78rem;
+            font-weight: 700;
+        }
+
+        .scraper-share-modes {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4rem;
+        }
+
+        .scraper-share-mode {
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+            border: 1px solid rgba(71, 85, 105, 0.8);
+            border-radius: 6px;
+            padding: 0.3rem 0.5rem;
+            cursor: pointer;
+            min-width: 0;
+        }
+
+        .scraper-share-mode input {
+            margin: 0;
+            accent-color: #38bdf8;
+        }
+
+        .scraper-share-mode-text {
+            display: grid;
+            color: #e2e8f0;
+            font-size: 0.78rem;
+            line-height: 1.2;
+        }
+
+        .scraper-share-mode-text small {
+            color: #94a3b8;
+            font-size: 0.66rem;
+        }
+
+        .scraper-share-code {
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+        }
+
+        .scraper-share-result {
+            margin-top: 0.85rem;
+            display: grid;
+            gap: 0.35rem;
+        }
+
+        .scraper-share-result-label {
+            color: #94a3b8;
+            font-size: 0.75rem;
+            font-weight: 700;
+        }
+
+        .scraper-share-link,
+        .scraper-share-codepreview,
+        .scraper-share-medialine {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+
+        .scraper-share-codepreview { letter-spacing: 0.18em; }
+
+        .scraper-share-meta {
+            color: #94a3b8;
+            font-size: 0.72rem;
+        }
+
+        .scraper-share-copyrow {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4rem;
+            margin-top: 0.2rem;
+        }
+
+        /* === 分享弹窗的影视信息区（默认关闭，打开才识别） === */
+        .scraper-share-toggle {
+            display: flex;
+            gap: 0.45rem;
+            align-items: flex-start;
+            cursor: pointer;
+        }
+
+        .scraper-share-toggle input { margin-top: 0.15rem; }
+
+        .scraper-share-toggle-text {
+            display: flex;
+            flex-direction: column;
+            gap: 0.1rem;
+            color: #e2e8f0;
+            font-size: 0.86rem;
+        }
+
+        .scraper-share-toggle-text small {
+            color: #94a3b8;
+            font-size: 0.72rem;
+            font-weight: 400;
+        }
+
+        .scraper-share-media-body {
+            margin-top: 0.4rem;
+            display: grid;
+            gap: 0.3rem;
+        }
+
+        .scraper-share-media-body.hidden { display: none; }
+
+        .scraper-share-media-line {
+            color: #e2e8f0;
+            font-size: 0.85rem;
+            font-weight: 600;
+            word-break: break-all;
+        }
+
+        .scraper-share-media-meta,
+        .scraper-share-media-hint {
+            color: #94a3b8;
+            font-size: 0.72rem;
+        }
+
+        .scraper-share-media-edit { justify-self: start; }
+
+        .scraper-share-media-panel {
+            display: grid;
+            gap: 0.35rem;
+            margin-top: 0.2rem;
+        }
+
+        .scraper-share-media-searchrow {
+            display: flex;
+            gap: 0.35rem;
+            align-items: center;
+        }
+
+        .scraper-share-media-searchrow .scraper-input {
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+
+        .scraper-share-media-type {
+            flex: 0 0 auto;
+            max-width: 5.2rem;
+        }
+
+        .scraper-share-media-results {
+            display: grid;
+            gap: 0.25rem;
+            max-height: 10.5rem;
+            overflow-y: auto;
+        }
+
+        .scraper-share-media-item {
+            display: flex;
+            flex-direction: column;
+            gap: 0.1rem;
+            padding: 0.4rem 0.55rem;
+            border-radius: 0.55rem;
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            background: rgba(148, 163, 184, 0.08);
+            color: #e2e8f0;
+            font-size: 0.82rem;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .scraper-share-media-item:hover { background: rgba(148, 163, 184, 0.16); }
+
+        .scraper-share-media-item small {
+            color: #94a3b8;
+            font-size: 0.7rem;
+        }
+
+        @media (max-width: 480px) {
+            .scraper-share-media-searchrow { flex-wrap: wrap; }
+            .scraper-share-media-searchrow .scraper-input { flex: 1 1 100%; }
+            .scraper-share-media-type { max-width: none; flex: 1 1 auto; }
+        }
+
+        /* .scraper-share-form 用了 display:grid，.hidden 必须显式兜住，否则 grid 会盖掉 display:none。 */
+        .scraper-share-form.hidden,
+        .scraper-share-result.hidden,
+        .scraper-share-code.hidden {
+            display: none;
+        }
+
         @media (max-width: 1120px) {
             .scraper-workgrid { grid-template-columns: 1fr; }
         }
@@ -16570,6 +16770,41 @@
         html.theme-day .scraper-option-hint {
             color: #64748b;
         }
+
+        html.theme-day .scraper-share-label,
+        html.theme-day .scraper-share-result-label,
+        html.theme-day .scraper-share-meta {
+            color: #475569;
+        }
+
+        html.theme-day .scraper-share-mode {
+            border-color: #dbe3ef;
+            background: #f8fafc;
+        }
+
+        html.theme-day .scraper-share-mode-text { color: #0f172a; }
+
+        html.theme-day .scraper-share-mode-text small { color: #64748b; }
+
+        html.theme-day .scraper-share-toggle-text,
+        html.theme-day .scraper-share-media-line,
+        html.theme-day .scraper-share-media-item {
+            color: #0f172a;
+        }
+
+        html.theme-day .scraper-share-toggle-text small,
+        html.theme-day .scraper-share-media-meta,
+        html.theme-day .scraper-share-media-hint,
+        html.theme-day .scraper-share-media-item small {
+            color: #64748b;
+        }
+
+        html.theme-day .scraper-share-media-item {
+            border-color: #dbe3ef;
+            background: #f8fafc;
+        }
+
+        html.theme-day .scraper-share-media-item:hover { background: #eef2f7; }
 
         html.theme-day .scraper-batch-row,
         html.theme-day .scraper-batch-search,

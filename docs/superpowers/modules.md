@@ -101,12 +101,12 @@
 - **相关代码**：`app/routes/tree.py`、`app/services/tree.py`；页面 `templates/partials/pages/task.html`
 
 ### 文件管理（scraper）
-- **用途**：网盘文件浏览 + 常用文件操作（复制 / 移动 / 重命名 / 删除 / 新建文件夹）+ TMDB 识别绑定 + 批量重命名，让文件名符合播放器与刮削器预期。跨网盘复制也从这里发起（复制 → 切到目标网盘 → 跨网盘粘贴），支持一次选多个文件和整个文件夹。**跨网盘只支持复制，不提供移动**：移动要删源文件，跨盘删源出错无法回滚，所以跨盘时「移动」按钮置灰并提示改用复制（待移动清单可一键转成待复制）；同盘移动不受影响。接口层 `/scraper/{provider}/move` 也会校验 `source_provider`，不一致直接 400，防止脚本绕过前端。
+- **用途**：网盘文件浏览 + 常用文件操作（复制 / 移动 / 重命名 / 删除 / 新建文件夹 / 创建分享）+ TMDB 识别绑定 + 批量重命名，让文件名符合播放器与刮削器预期。跨网盘复制也从这里发起（复制 → 切到目标网盘 → 跨网盘粘贴），支持一次选多个文件和整个文件夹。**跨网盘只支持复制，不提供移动**：移动要删源文件，跨盘删源出错无法回滚，所以跨盘时「移动」按钮置灰并提示改用复制（待移动清单可一键转成待复制）；同盘移动不受影响。接口层 `/scraper/{provider}/move` 也会校验 `source_provider`，不一致直接 400，防止脚本绕过前端。
 - **入口**：页面「文件管理」（模块名仍是 `scraper`，路由不变）；`/scraper/...`；`/cross_copy/...`；CLI `scrape ...`（含批量偏好设置）。
 - **勾选栏**（勾选条目后出现的操作条）：常驻七个按钮 `选区 · 重命名 · 复制 · 移动 · 删除 · 整理 · 更多`，桌面显示全称，**手机（≤760px）换成两个字短标签（选区/移动/整理）并用 flex 均分挤在**一行**——不许再退回 `auto-fit` 网格（网格每列最小 3.6rem，七列 400px+，必然折两排）；320~344px 再收一档字号内边距。只有预览态多出「生成预览 / 修改绑定 / 退出预览 / 执行重命名」时才允许折行兜底。容器上不能出现任何 overflow 裁剪，「更多」下拉要能溢出到列表上方。
-- **会做**：浏览多网盘目录、单个或批量识别（规则识别，可选 AI 候选兜底）、生成命名预览 → 确认执行 → 生成刮削任务并可回滚；115 的批量改名 / 移动会先等「受理结果回验落地」再按成功收尾监控同步事件（未确认落地时事件转 `needs_reconcile` 兜底重试，不判死）；跨网盘粘贴时先查能力矩阵，再弹确认框写明「先下载到本地暂存再上传、大文件慢、秒传命中只下载」，文件夹会额外提示逐个文件复制；**查重**：勾选一至多个条目（文件夹扫这个文件夹、文件扫它所在目录，同一个目录只扫一次，最多 20 处），再点勾选栏「更多 → 查重」，扫这些目录（每处含 4 层子目录）找「同一集/同一部电影存了两份以上」，按 SHA1 是否相同分两档——`exact`（同一份文件换了名字，可一键清理）与 `episode`（同集不同版本，默认一个都不勾，需人工确认），另给「同一部剧存在两个不同命名目录」的提示。结果是**独占模式**（页面加 `is-duplicates-mode`，文件列表 / 勾选栏 / 面包屑收起，查重结果吃满面板高度，头部「退出查重」回列表），分组键带目标 cid，不同目标下相同相对路径的剧不会串成一组。只读扫描，删除复用文件管理删除通道（115 进回收站）。
-- **不会做**：不生成 STRM（改完由变更同步刷新播放文件）；页面操作必须先出预览再确认（自动整理链路除外，见文件夹监控 / 接收夹）；**不把已经落成 `剧名/Season NN/` 的内容再套一层媒体文件夹**（选中的是季目录、父目录名就是这部剧时就地整理，详见 `conventions.md` 的「整理锚点」）；跨网盘**移动**不支持文件夹，也不删源。
-- **相关代码**：`app/routes/scraper.py`、`app/services/scraper.py`、`app/services/duplicate_scan.py`、`app/services/ai_match.py`、`app/services/cross_cloud_copy.py`、`app/services/cross_cloud_copy_folder.py`、`app/services/cross_copy_jobs.py`；页面 `templates/partials/pages/scraper.html`、`static/js/modules/scraper/duplicates.js`、弹窗 `templates/partials/modals/cross_copy.html`
+- **会做**：浏览多网盘目录、单个或批量识别（规则识别，可选 AI 候选兜底）、生成命名预览 → 确认执行 → 生成刮削任务并可回滚；115 的批量改名 / 移动会先等「受理结果回验落地」再按成功收尾监控同步事件（未确认落地时事件转 `needs_reconcile` 兜底重试，不判死）；跨网盘粘贴时先查能力矩阵，再弹确认框写明「先下载到本地暂存再上传、大文件慢、秒传命中只下载」，文件夹会额外提示逐个文件复制；**查重**：勾选一至多个条目（文件夹扫这个文件夹、文件扫它所在目录，同一个目录只扫一次，最多 20 处），再点勾选栏「更多 → 查重」，扫这些目录（每处含 4 层子目录）找「同一集/同一部电影存了两份以上」，按 SHA1 是否相同分两档——`exact`（同一份文件换了名字，可一键清理）与 `episode`（同集不同版本，默认一个都不勾，需人工确认），另给「同一部剧存在两个不同命名目录」的提示。结果是**独占模式**（页面加 `is-duplicates-mode`，文件列表 / 勾选栏 / 面包屑收起，查重结果吃满面板高度，头部「退出查重」回列表），分组键带目标 cid，不同目标下相同相对路径的剧不会串成一组。只读扫描，删除复用文件管理删除通道（115 进回收站）。**分享**：勾选一至多个条目后「更多 → 分享」，把选中的文件 / 文件夹打包成**一个**链接。有效期档位与提取码规则全部由后端 `share_options` 下发，前端不硬编码：115 是 1/3/5/7/15 天 / 长期，且**不允许取消访问码**（只给「随机 / 自定义」）；夸克是 1/7/30 天 / 长期，支持「不要提取码」（无码即公开链接 `url_type=1`，带码即私密链接）。随机提取码由后端生成 4 位、不留本地记录，历史分享去网盘网页端看。**「带上影视信息」开关默认关闭**：打开后 `POST /scraper/{provider}/share/inspect` 会猜片名 / 年份 / 类型（有 `[tmdbid-xxx]` 标记就直接解析），并**实扫目录数集数**（最多 2 层 / 40 个目录 / 3000 个文件，能给出「缺 E05」），也可以手动搜 TMDB 绑定；这些信息只出现在弹窗和复制文案里，**不改网盘上的名字**（两家都不允许自定义分享标题）。
+- **不会做**：不生成 STRM（改完由变更同步刷新播放文件）；页面操作必须先出预览再确认（自动整理链路除外，见文件夹监控 / 接收夹）；**不把已经落成 `剧名/Season NN/` 的内容再套一层媒体文件夹**（选中的是季目录、父目录名就是这部剧时就地整理，详见 `conventions.md` 的「整理锚点」）；跨网盘**移动**不支持文件夹，也不删源。**创建分享是只读操作**：不改文件、不删源、不产生 STRM / 监控事件，本地也不存分享记录；后台没有「我的分享 / 取消分享」管理入口（要撤分享去网盘网页端），接口里的删除分享只用于「建好了却没取到链接」的自动回滚。
+- **相关代码**：`app/routes/scraper.py`、`app/services/scraper.py`、`app/services/duplicate_scan.py`、`app/services/ai_match.py`、`app/services/cross_cloud_copy.py`、`app/services/cross_cloud_copy_folder.py`、`app/services/cross_copy_jobs.py`；页面 `templates/partials/pages/scraper.html`、`static/js/modules/scraper/duplicates.js`、`static/js/modules/scraper/share.js`、弹窗 `templates/partials/modals/cross_copy.html`
 
 ### 参数配置（settings）
 - **用途**：全局配置与运维入口：认证、签到、通知、代理、安全、AI、版本。
@@ -141,7 +141,7 @@
 | `app/routes/settings.py` | 配置读写、Cookie 体检、TG 代理 / PanSou / 通知 / AI 连通测试、115 扫码登录、阿里 OAuth、签到、provider 列表与凭证复制 |
 | `app/routes/resource.py` | 资源中心全部接口：频道同步与分类、文本预览导入、ED2K 解析、导入任务增删查、网盘浏览 |
 | `app/routes/recommendation.py` | 资源推荐状态与想看清单 |
-| `app/routes/scraper.py` | 网盘文件浏览 / 改名 / 移动 / 复制 / 删除、批量识别与命名计划、刮削任务创建与回滚、接收夹快捷导入触发 |
+| `app/routes/scraper.py` | 网盘文件浏览 / 改名 / 移动 / 复制 / 删除 / 创建分享、分享前的影视信息嗅探、批量识别与命名计划、刮削任务创建与回滚、接收夹快捷导入触发 |
 | `app/routes/monitor.py` | 监控 Webhook 接收与签名校验、任务增删改、手动与指定目录扫描、运行记录（详情 / 重试 / 取消 / 清理）、日志、油猴任务列表 |
 | `app/routes/subscription.py` | 订阅任务增删改、手动开始（含磁力 / 电驴链接注入，支持一次提交多条 `links`）、剧集台账、进度重建 |
 | `app/routes/tree.py` | 目录树任务增删改、运行 / 全量重写、全量同步、任务与日志查询 |
@@ -195,11 +195,11 @@
 | `app/providers/base.py` | `CloudProvider` 抽象基类：统一接口、限流、Cookie 存取、上传抽象（UploadSink/UploadResult/UploadError） |
 | `app/providers/registry.py` | provider 注册表：按名称 / link_type 查找、启用状态管理 |
 | `app/providers/common.py` | provider 共用小工具 |
-| `app/providers/pan115.py` | 115 网盘实现（目录、转存、离线、下载地址解析配合、写操作受理重试与落地回验、上传/秒传：initupload + OSS 分片） |
+| `app/providers/pan115.py` | 115 网盘实现（目录、转存、离线、下载地址解析配合、写操作受理重试与落地回验、创建分享：`share/send` + `share/updateshare` 两步、上传/秒传：initupload + OSS 分片） |
 | `app/providers/pan115_cipher.py` | 115 上传协议加密封装：纯 Python AES-128-CBC + LZ4 解压 + 载荷编解码（零第三方依赖） |
 | `app/providers/pan115_downurl.py` | 115 大文件取链：RSA + XXTEA 加密的 `app/chrome/downurl` 通道（普通取链遇 50028 时回退），从 `routes/strm.py` 下沉 |
 | `app/providers/pan115_qr.py` | 115 扫码登录（客户端 / 设备选择；非官方接口，失败时可回退手动 Cookie） |
-| `app/providers/quark.py` | 夸克网盘实现（目录、分享解析/转存、写操作、下载直链、上传/秒传：md5+sha1 双哈希 + OSS 分片） |
+| `app/providers/quark.py` | 夸克网盘实现（目录、分享解析/转存、写操作、创建分享：`share` 建 + `share/mypage/detail` 回查链接、下载直链、上传/秒传：md5+sha1 双哈希 + OSS 分片） |
 | `app/providers/tianyi.py` | 天翼云盘实现 |
 | `app/providers/pan123.py` | 123 云盘实现 |
 | `app/providers/aliyun.py` | 阿里云盘实现（**双模式**：扫码授权 access_token 走 openapi.alipan.com `/adrive/v1.0/openFile/*`，网页会话 refresh_token 走 api.alipan.com；目录、分享解析/转存（仅网页模式）、写操作、上传/秒传：pre_hash + content_hash + proof_code + 10MB 分片） |

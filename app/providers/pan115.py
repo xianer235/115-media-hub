@@ -6,6 +6,7 @@ import logging
 import re
 import socket
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -2822,6 +2823,167 @@ def submit_115_share_receive(
         raise
 
 
+# ---------------------------------------------------------------------------
+# 115 创建分享
+# ---------------------------------------------------------------------------
+# 实测（2026-11-30，网页端 webapi）：
+#   POST /share/send        file_ids=<逗号分隔 id> + ignore_warn=1
+#                           → data.share_code / data.share_url / data.receive_code
+#                           不带 ignore_warn 只返回内容统计（分享并不会建出来）
+#   POST /share/updateshare share_code + share_duration(天) + receive_code
+#                           → data.<share_code>.share_ex_time / receive_code
+#   取消分享：updateshare 传 action=cancel（停用）或 action=delete（删记录）
+# 限制：115 不允许取消访问码（updateshare 传空 receive_code 返回 4100034「无法取消访问码」），
+# 所以用户没指定码时只能沿用服务端随机生成的 4 位码。
+_115_SHARE_EXPIRE_DAYS = (1, 3, 5, 7, 15, -1)
+_115_SHARE_DEFAULT_EXPIRE_DAYS = 7
+
+
+def _build_115_share_headers(cookie: str) -> Dict[str, str]:
+    return {
+        "Cookie": cookie,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://115.com/",
+        "Origin": "https://115.com",
+        "User-Agent": "Mozilla/5.0 115-media-hub",
+    }
+
+
+def _115_share_codes(cookie: str) -> List[str]:
+    """列出「我的分享」里的分享码；查不出来时返回空列表（调用方按「已删除」保守处理）。"""
+    try:
+        response = http_request_json(
+            "https://webapi.115.com/share/slist?limit=50&offset=0",
+            timeout=30,
+            extra_headers=_build_115_share_headers(cookie),
+        )
+    except Exception:
+        return []
+    items = response.get("list") if isinstance(response, dict) else None
+    return [
+        str(item.get("share_code") or "").strip()
+        for item in (items or [])
+        if isinstance(item, dict) and str(item.get("share_code") or "").strip()
+    ]
+
+
+def _cancel_115_share(cookie: str, share_code: str, *, action: str = "delete") -> None:
+    """撤回刚建好的分享。仅在后续配置失败时兜底清理，失败只记日志不抛。
+
+    坑一：115 刚建完分享就立刻删容易撞风控，返回 `state=false` 但 HTTP 200，所以必须看 state。
+    坑二：`state=true` 也不一定真删掉了（实测偶尔返回成功但分享仍在），所以删完还要查一次列表确认。
+    """
+    if not share_code:
+        return
+    for attempt in range(2):
+        detail = ""
+        try:
+            outcome = _call_115_write_with_retry(
+                lambda: http_request_form_json(
+                    "https://webapi.115.com/share/updateshare",
+                    {"share_code": share_code, "action": action},
+                    timeout=30,
+                    extra_headers=_build_115_share_headers(cookie),
+                ),
+                label="115 撤回分享",
+            )
+            response = outcome.get("response") or {}
+            if _is_115_mutation_success(response):
+                if share_code not in _115_share_codes(cookie):
+                    return
+                detail = "接口返回成功但分享仍在"
+            else:
+                detail = _115_write_error_detail(response, "115 撤回分享失败")
+        except Exception as exc:
+            detail = str(exc)
+        logging.warning("115 分享 %s 撤回失败（第 %d 次）：%s", share_code, attempt + 1, detail)
+        if attempt == 0:
+            time.sleep(1.0)
+
+
+def create_115_share(
+    cookie: str,
+    entry_ids: List[str],
+    *,
+    expire_days: int = _115_SHARE_DEFAULT_EXPIRE_DAYS,
+    receive_code: str = "",
+) -> Dict[str, Any]:
+    """把多个文件 / 文件夹打包成一个 115 分享链接。"""
+    normalized_cookie = str(cookie or "").strip()
+    if not normalized_cookie:
+        raise RuntimeError("115 Cookie 未配置")
+    ids = [str(item or "").strip() for item in (entry_ids or []) if str(item or "").strip()]
+    if not ids:
+        raise RuntimeError("请选择要分享的文件")
+    try:
+        days = int(expire_days)
+    except Exception as exc:
+        raise RuntimeError("115 分享有效期无效") from exc
+    if days not in _115_SHARE_EXPIRE_DAYS:
+        raise RuntimeError("115 分享有效期只支持 1 / 3 / 5 / 7 / 15 天或长期")
+    wanted_code = str(receive_code or "").strip().upper()
+    headers = _build_115_share_headers(normalized_cookie)
+    try:
+        outcome = _call_115_write_with_retry(
+            lambda: http_request_form_json(
+                "https://webapi.115.com/share/send",
+                {
+                    "file_ids": ",".join(ids),
+                    "ignore_warn": "1",
+                    "is_asc": "1",
+                    "order": "file_name",
+                },
+                timeout=60,
+                extra_headers=headers,
+            ),
+            label="115 创建分享",
+        )
+        response = outcome.get("response") or {}
+        if not _is_115_mutation_success(response):
+            raise RuntimeError(_115_write_error_detail(response, "115 创建分享失败"))
+        info = response.get("data") if isinstance(response.get("data"), dict) else {}
+        share_code = str(info.get("share_code") or "").strip()
+        if not share_code:
+            raise RuntimeError("115 没有返回分享码，请稍后重试")
+        server_code = str(info.get("receive_code") or "").strip().upper()
+        # send 建出来的是「默认有效期 + 服务端随机码」，必须再对齐成用户选的档位。
+        update_payload: Dict[str, Any] = {"share_code": share_code, "share_duration": str(days)}
+        if wanted_code:
+            update_payload["receive_code"] = wanted_code
+        update_outcome = _call_115_write_with_retry(
+            lambda: http_request_form_json(
+                "https://webapi.115.com/share/updateshare",
+                update_payload,
+                timeout=60,
+                extra_headers=headers,
+            ),
+            label="115 设置分享有效期",
+        )
+        update_response = update_outcome.get("response") or {}
+        if not _is_115_mutation_success(update_response):
+            # 配置没落地就撤回，避免留下有效期 / 提取码跟用户选择不一致的链接。
+            _cancel_115_share(normalized_cookie, share_code)
+            raise RuntimeError(_115_write_error_detail(update_response, "115 设置分享有效期失败"))
+        updated = (update_response.get("data") or {}).get(share_code) or {}
+        final_code = str(updated.get("receive_code") or "").strip().upper() or wanted_code or server_code
+        try:
+            expires_at = int(updated.get("share_ex_time") or info.get("share_ex_time") or 0)
+        except Exception:
+            expires_at = 0
+        mark_cookie_health_success("115", trigger="runtime:create_115_share")
+        return {
+            "share_code": share_code,
+            "share_url": f"https://115.com/s/{share_code}",
+            "receive_code": final_code,
+            "expires_at": expires_at,
+            "expire_days": days,
+            "entry_count": len(ids),
+        }
+    except Exception as exc:
+        mark_cookie_health_failure("115", exc, trigger="runtime:create_115_share")
+        raise
+
+
 class Pan115Provider(CloudProvider):
     name = "115"
     label = "115网盘"
@@ -2840,6 +3002,11 @@ class Pan115Provider(CloudProvider):
     supports_upload = True
     supports_rapid_upload = True
     supports_upload_resume = True
+    supports_share_create = True
+    share_expire_days = list(_115_SHARE_EXPIRE_DAYS)
+    share_code_length = 4
+    share_custom_code = True
+    share_allow_no_code = False
     rate_limit_seconds = 0.35
 
     def list_entries_payload(self, cookie, cid="0", folders_only=False, force_refresh=False):
@@ -2946,6 +3113,14 @@ class Pan115Provider(CloudProvider):
 
     def delete_entries(self, cookie, entry_ids, parent_id=""):
         return delete_115_entries(cookie, entry_ids, parent_id)
+
+    def create_share(self, cookie, entry_ids, *, expire_days=7, receive_code=""):
+        return create_115_share(
+            cookie,
+            entry_ids,
+            expire_days=expire_days,
+            receive_code=receive_code,
+        )
 
     def upload_file(
         self,

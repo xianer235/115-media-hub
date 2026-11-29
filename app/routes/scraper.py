@@ -15,11 +15,13 @@ from ..services.scraper import (
     copy_scraper_entries,
     create_scraper_folder,
     create_scraper_job_from_plan,
+    create_scraper_share,
     delete_scraper_entries,
     get_scraper_batch_preferences,
     get_scraper_jobs_state,
     identify_scraper_batch_items,
     identify_scraper_media,
+    inspect_scraper_share_media,
     list_scraper_entries,
     move_scraper_entries,
     rename_scraper_entry,
@@ -321,6 +323,50 @@ async def delete_scraper_entries_endpoint(provider: str, request: Request) -> Di
             parent_id = str(resolved_entry.get("parent_id", "") or "").strip()
     try:
         return await asyncio.to_thread(delete_scraper_entries, provider, entry_ids, parent_id, entries, request_id)
+    except Exception as exc:
+        return _error_response(exc)
+
+
+@router.post("/scraper/{provider}/share")
+async def create_scraper_share_endpoint(provider: str, request: Request) -> Dict[str, Any]:
+    """把勾选的文件 / 文件夹打包成一个分享链接（只读，不改动源文件）。"""
+    data = await request.json()
+    payload = data if isinstance(data, dict) else {}
+    entry_ids = payload.get("entry_ids")
+    if not isinstance(entry_ids, list) or not entry_ids:
+        path = str(payload.get("path", "") or "").strip()
+        if not path:
+            return JSONResponse(status_code=400, content={"ok": False, "msg": "请选择要分享的条目"})
+        try:
+            resolved_entry = await asyncio.to_thread(resolve_scraper_path_entry, provider, path)
+        except Exception as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "msg": str(exc)})
+        if not resolved_entry:
+            return JSONResponse(status_code=400, content={"ok": False, "msg": f"未找到文件/目录: {path}"})
+        entry_ids = [str(resolved_entry.get("id", "") or "").strip()]
+    try:
+        return await asyncio.to_thread(
+            create_scraper_share,
+            provider,
+            entry_ids,
+            expire_days=parse_int(payload.get("expire_days"), default=7),
+            code_mode=str(payload.get("code_mode", "") or "").strip(),
+            custom_code=str(payload.get("custom_code", "") or "").strip(),
+        )
+    except Exception as exc:
+        return _error_response(exc)
+
+
+@router.post("/scraper/{provider}/share/inspect")
+async def inspect_scraper_share_media_endpoint(provider: str, request: Request) -> Dict[str, Any]:
+    """分享弹窗打开「影视信息」时调用：猜片名 / 年份 / 类型并实扫集数（只读，不改文件）。"""
+    data = await request.json()
+    payload = data if isinstance(data, dict) else {}
+    entries = payload.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": "请选择要分享的条目"})
+    try:
+        return await asyncio.to_thread(inspect_scraper_share_media, provider, entries)
     except Exception as exc:
         return _error_response(exc)
 

@@ -1,5 +1,6 @@
 import os
 import re
+import secrets
 import unicodedata
 import uuid
 import logging
@@ -524,6 +525,7 @@ def _build_scraper_operations(provider: str) -> Dict[str, bool]:
     move_supported = bool(p and p.supports_move)
     copy_supported = bool(p and p.supports_copy)
     delete_supported = bool(p and p.supports_delete)
+    share_supported = bool(p and p.supports_share_create)
     scrape_supported = bool(browse_supported and rename_supported and move_supported)
     return {
         "browse": browse_supported,
@@ -532,8 +534,22 @@ def _build_scraper_operations(provider: str) -> Dict[str, bool]:
         "copy": copy_supported,
         "move": move_supported,
         "delete": delete_supported,
+        "share": share_supported,
         "scrape": scrape_supported,
         "rollback": scrape_supported,
+    }
+
+
+def _build_share_options(provider: str) -> Dict[str, Any]:
+    """把网盘支持的分享档位交给前端，避免前端硬编码各家枚举。"""
+    p = get_provider_or_none(normalize_scraper_provider(provider))
+    if not p or not getattr(p, "supports_share_create", False):
+        return {"expire_days": [], "code_length": 0, "custom_code": False, "allow_no_code": False}
+    return {
+        "expire_days": [int(day) for day in getattr(p, "share_expire_days", [])],
+        "code_length": int(getattr(p, "share_code_length", 4) or 4),
+        "custom_code": bool(getattr(p, "share_custom_code", False)),
+        "allow_no_code": bool(getattr(p, "share_allow_no_code", False)),
     }
 
 
@@ -552,6 +568,7 @@ def build_scraper_providers_payload(cfg: Optional[Dict[str, Any]] = None) -> Dic
                 "label": p.label,
                 "configured": bool(p.is_configured(active_cfg)),
                 "operations": _build_scraper_operations(provider),
+                "share_options": _build_share_options(provider),
             }
         )
     return {"ok": True, "providers": providers}
@@ -1368,6 +1385,267 @@ def delete_scraper_entries(
     _invalidate_provider_parent(normalized, parent_id)
     monitor_sync = _finish_scraper_monitor_sync(prepared, succeeded=True)
     return {"ok": True, "provider": normalized, "result": result, "monitor_sync": monitor_sync}
+
+
+SCRAPER_SHARE_MAX_ENTRIES = 100
+# 提取码字符集：去掉 0/O/1/I/l 这类易混字符，避免对方输错。
+_SCRAPER_SHARE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def normalize_share_code_mode(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text in ("custom", "manual", "fixed"):
+        return "custom"
+    if text in ("none", "off", "no", "public"):
+        return "none"
+    return "random"
+
+
+def generate_share_code(length: int = 4) -> str:
+    size = max(3, min(8, int(length or 4)))
+    return "".join(secrets.choice(_SCRAPER_SHARE_CODE_ALPHABET) for _ in range(size))
+
+
+def create_scraper_share(
+    provider: str,
+    entry_ids: List[str],
+    *,
+    expire_days: int = 7,
+    code_mode: str = "random",
+    custom_code: str = "",
+) -> Dict[str, Any]:
+    """把勾选的条目打包成一个分享链接。
+
+    只读操作：不改文件、不删源，也不产生监控 / STRM 同步事件。
+    ``code_mode``：``random`` 后端生成随机提取码；``custom`` 用用户指定码；
+    ``none`` 不要提取码（仅当网盘支持，115 不支持）。
+    """
+    normalized = normalize_scraper_provider(provider)
+    if not normalized:
+        raise RuntimeError("网盘类型无效")
+    p = get_provider_or_none(normalized)
+    if not p:
+        raise RuntimeError("网盘类型无效")
+    if not getattr(p, "supports_share_create", False):
+        provider_label = get_scraper_provider_label(normalized)
+        raise RuntimeError(f"{provider_label} 暂不支持创建分享")
+    cookie = _require_provider_cookie(normalized)
+    ids = [str(item or "").strip() for item in (entry_ids or []) if str(item or "").strip()]
+    if not ids:
+        raise RuntimeError("请选择要分享的文件")
+    if len(ids) > SCRAPER_SHARE_MAX_ENTRIES:
+        raise RuntimeError(f"一次最多分享 {SCRAPER_SHARE_MAX_ENTRIES} 个条目")
+    options = _build_share_options(normalized)
+    allowed_days = options.get("expire_days") or []
+    try:
+        days = int(expire_days)
+    except Exception as exc:
+        raise RuntimeError("分享有效期无效") from exc
+    if allowed_days and days not in allowed_days:
+        raise RuntimeError(f"{get_scraper_provider_label(normalized)} 的分享有效期不支持 {days} 天")
+    mode = normalize_share_code_mode(code_mode)
+    code_length = int(options.get("code_length") or 4)
+    if mode == "custom":
+        if not options.get("custom_code"):
+            raise RuntimeError(f"{get_scraper_provider_label(normalized)} 不支持自定义提取码")
+        receive_code = str(custom_code or "").strip().upper()
+        if len(receive_code) != code_length or not receive_code.isalnum():
+            raise RuntimeError(f"提取码需要 {code_length} 位字母或数字")
+    elif mode == "none":
+        if not options.get("allow_no_code"):
+            raise RuntimeError(f"{get_scraper_provider_label(normalized)} 的分享必须带提取码")
+        receive_code = ""
+    else:
+        receive_code = generate_share_code(code_length)
+    result = p.create_share(cookie, ids, expire_days=days, receive_code=receive_code)
+    payload = result if isinstance(result, dict) else {}
+    return {
+        "ok": True,
+        "provider": normalized,
+        "share_url": str(payload.get("share_url", "") or "").strip(),
+        "receive_code": str(payload.get("receive_code", "") or "").strip().upper(),
+        "expires_at": int(payload.get("expires_at") or 0),
+        "expire_days": days,
+        "entry_count": len(ids),
+    }
+
+
+# === 分享前的影视信息嗅探（只读） ===
+# 网盘不允许自定义分享标题（115 的 updateshare 拒绝 share_title，夸克创建时的 title 被忽略），
+# 所以「带影视信息」只能体现在弹窗展示和复制文案里，这里只负责猜片名 / 年份 / 类型 / 集数。
+SCRAPER_SHARE_SCAN_MAX_DIRS = 40
+SCRAPER_SHARE_SCAN_MAX_FILES = 3000
+SCRAPER_SHARE_SCAN_MAX_DEPTH = 2
+_SCRAPER_SHARE_SEASON_RE = re.compile(r"(?:season\s*0*(\d{1,2})|第\s*(\d{1,2})\s*季)", re.IGNORECASE)
+_SCRAPER_SHARE_VIDEO_SUFFIXES = {
+    ".mp4", ".mkv", ".avi", ".ts", ".m2ts", ".mov", ".wmv",
+    ".flv", ".rmvb", ".webm", ".mpg", ".mpeg", ".iso", ".strm",
+}
+
+
+def _scraper_share_season_number(value: str) -> int:
+    matched = _SCRAPER_SHARE_SEASON_RE.search(str(value or ""))
+    if not matched:
+        return 0
+    for group in matched.groups():
+        if group:
+            try:
+                return max(0, int(group))
+            except Exception:
+                return 0
+    return 0
+
+
+def _scraper_share_episode_number(name: str) -> int:
+    """从文件名取集号：SxxEyy / 第N集 / EPxx 优先，认不出来再退回通用数字集号解析。"""
+    text = str(name or "").strip()
+    if not text:
+        return 0
+    stem = _strip_extension(text)
+    for pattern, group in (
+        (RESOURCE_SEASON_EPISODE_REGEX, 2),
+        (RESOURCE_EPISODE_ONLY_REGEX, 1),
+        (RESOURCE_EPISODE_CODE_REGEX, 1),
+    ):
+        matched = pattern.search(stem)
+        if not matched:
+            continue
+        try:
+            return max(0, int(matched.group(group)))
+        except Exception:
+            continue
+    cn_matched = RESOURCE_EPISODE_ONLY_CN_REGEX.search(stem)
+    if cn_matched:
+        value = _scraper_cn_number(cn_matched.group(1))
+        if value > 0:
+            return value
+    try:
+        return max(0, int(_extract_numeric_episode_from_filename(text) or 0))
+    except Exception:
+        return 0
+
+
+def _scan_scraper_share_episodes(provider: str, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """按实际文件数集数：文件夹最多扫 2 层（剧目录 → Season NN → 文件），有上限防御。"""
+    p = get_provider_or_none(normalize_scraper_provider(provider))
+    if not p:
+        return {"episodes": [], "video_count": 0, "seasons": [], "truncated": False, "scanned_dirs": 0}
+    cookie = _require_provider_cookie(provider)
+    episodes: Set[int] = set()
+    seasons: Set[int] = set()
+    video_count = 0
+    scanned_dirs = 0
+    dirs_left = SCRAPER_SHARE_SCAN_MAX_DIRS
+    files_left = SCRAPER_SHARE_SCAN_MAX_FILES
+    truncated = False
+    queue: List[Tuple[str, int]] = []
+
+    for entry in entries:
+        item = entry if isinstance(entry, dict) else {}
+        entry_id = str(item.get("id", "") or "").strip()
+        if not entry_id:
+            continue
+        name = str(item.get("path") or item.get("name") or "").strip()
+        if not item.get("is_dir"):
+            if os.path.splitext(name)[1].lower() in _SCRAPER_SHARE_VIDEO_SUFFIXES:
+                video_count += 1
+                episode = _scraper_share_episode_number(name)
+                if episode > 0:
+                    episodes.add(episode)
+            continue
+        season = _scraper_share_season_number(name)
+        if season:
+            seasons.add(season)
+        queue.append((entry_id, 1))
+
+    while queue:
+        cid, depth = queue.pop(0)
+        if dirs_left <= 0:
+            truncated = True
+            break
+        dirs_left -= 1
+        scanned_dirs += 1
+        try:
+            items = p.list_entries(cookie, cid)
+        except Exception:
+            truncated = True
+            continue
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if item.get("is_dir"):
+                season = _scraper_share_season_number(name)
+                if season:
+                    seasons.add(season)
+                child_id = str(item.get("id", "") or "").strip()
+                if child_id and depth < SCRAPER_SHARE_SCAN_MAX_DEPTH and dirs_left > 0:
+                    queue.append((child_id, depth + 1))
+                continue
+            if os.path.splitext(name)[1].lower() not in _SCRAPER_SHARE_VIDEO_SUFFIXES:
+                continue
+            if files_left <= 0:
+                truncated = True
+                break
+            files_left -= 1
+            video_count += 1
+            episode = _scraper_share_episode_number(name)
+            if episode > 0:
+                episodes.add(episode)
+
+    ordered = sorted(episodes)
+    missing: List[int] = []
+    if ordered:
+        present = set(ordered)
+        missing = [number for number in range(1, ordered[-1] + 1) if number not in present][:20]
+    return {
+        "episodes": ordered,
+        "missing": missing,
+        "seasons": sorted(seasons),
+        "video_count": video_count,
+        "scanned_dirs": scanned_dirs,
+        "truncated": truncated,
+    }
+
+
+def inspect_scraper_share_media(provider: str, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """分享弹窗打开「影视信息」时的嗅探：猜片名 / 年份 / 类型 + 实扫集数（只读，不改任何文件）。"""
+    normalized = normalize_scraper_provider(provider)
+    if not normalized:
+        raise RuntimeError("网盘类型无效")
+    picked = [item for item in (entries or []) if isinstance(item, dict)]
+    if not picked:
+        raise RuntimeError("请选择要分享的条目")
+    guessed = identify_scraper_media({"provider": normalized, "entries": picked})
+    names = [str(item.get("path") or item.get("name") or "").strip() for item in picked]
+    tmdb_marker = ""
+    for name in names:
+        tmdb_marker = _scraper_folder_tmdb_marker(name)
+        if tmdb_marker:
+            break
+    scan = _scan_scraper_share_episodes(normalized, picked)
+    # 光看目录名很难判类型（「光阴之外 (2025)」不带 SxxEyy），所以以实扫结果为准：
+    # 有季目录、或数出 ≥2 个集号，就当电视剧。
+    is_tv = (
+        str(guessed.get("media_type", "")) == "tv"
+        or bool(scan.get("seasons"))
+        or len(scan.get("episodes") or []) >= 2
+    )
+    return {
+        "ok": True,
+        "provider": normalized,
+        "query": str(guessed.get("query") or "").strip(),
+        "year": str(guessed.get("year") or "").strip(),
+        "media_type": "tv" if is_tv else "movie",
+        "tmdb_id": parse_int(tmdb_marker, default=0),
+        "episode_count": len(scan.get("episodes") or []),
+        "episodes": scan.get("episodes") or [],
+        "missing": scan.get("missing") or [],
+        "seasons": scan.get("seasons") or [],
+        "video_count": int(scan.get("video_count") or 0),
+        "truncated": bool(scan.get("truncated")),
+        "entry_count": len(picked),
+    }
 
 
 def _strip_extension(name: str) -> str:

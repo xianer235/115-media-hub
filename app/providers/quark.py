@@ -999,6 +999,198 @@ def delete_quark_entries(cookie: str, entry_ids: List[str], parent_cid: str = ""
         raise
 
 
+# 夸克创建分享：expired_type 是档位枚举，不是天数（2026-11 用真实账号实测确认）。
+# 1=长期 / 2=1天 / 3=7天 / 4=30天；长期时 expired_at 返回 2100 的占位时间戳。
+_QUARK_SHARE_EXPIRE_TYPES = {1: 2, 7: 3, 30: 4, -1: 1}
+_QUARK_SHARE_EXPIRE_DAYS = (1, 7, 30, -1)
+_QUARK_SHARE_DEFAULT_EXPIRE_DAYS = 7
+_QUARK_SHARE_CODE_LENGTH = 4
+# 创建分享只返回 32 位 share_id，分享链接里的 12 位 pwd_id 和 share_url 只能从这个列表取。
+_QUARK_SHARE_LIST_PATH = "/1/clouddrive/share/mypage/detail"
+
+
+def list_quark_shares(cookie: str, headers: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """列出当前账号「我分享的」（最多 50 条，按创建时间倒序）。"""
+    hdrs = headers or _build_quark_headers(cookie)
+    url = _build_quark_api_url(
+        _QUARK_SHARE_LIST_PATH,
+        {
+            "pr": "ucpro",
+            "fr": "pc",
+            "uc_param_str": "",
+            "_page": 1,
+            "_size": 50,
+            "_order_field": "created_at",
+            "_order_type": "desc",
+            "_fetch_total": 1,
+            "_fetch_notify_follow": 1,
+            "_filter": "all",
+            "_share_type": "0,1",
+        },
+    )
+    response = _request_quark_json(url, hdrs, timeout=30, fallback="夸克分享列表获取失败")
+    if not _is_quark_success(response):
+        raise RuntimeError(_extract_quark_error(response, "夸克分享列表获取失败"))
+    items = (response.get("data") or {}).get("list") or []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _find_quark_share(
+    cookie: str,
+    share_id: str,
+    headers: Optional[Dict[str, str]] = None,
+    attempts: int = 6,
+    delay: float = 0.7,
+) -> Dict[str, Any]:
+    """在「我分享的」里按 share_id 找回这条分享。列表有写入延迟，所以重试几次。"""
+    for index in range(max(1, attempts)):
+        for item in list_quark_shares(cookie, headers):
+            if str(item.get("share_id") or "").strip() == share_id:
+                return item
+        if index + 1 < attempts:
+            time.sleep(delay)
+    return {}
+
+
+def delete_quark_shares(cookie: str, share_ids: List[str]) -> Dict[str, Any]:
+    """取消分享（只删分享，不动网盘里的文件）。"""
+    normalized_cookie = str(cookie or "").strip()
+    if not normalized_cookie:
+        raise RuntimeError("Quark Cookie 未配置")
+    ids = [str(item or "").strip() for item in (share_ids or []) if str(item or "").strip()]
+    if not ids:
+        return {"share_ids": []}
+    headers = _build_quark_headers(normalized_cookie)
+    url = _build_quark_api_url("/1/clouddrive/share/delete", {"pr": "ucpro", "fr": "pc", "uc_param_str": ""})
+    response = _request_quark_json_payload(
+        url, {"share_ids": ids}, headers, timeout=30, method="POST", fallback="夸克取消分享失败"
+    )
+    if not _is_quark_success(response):
+        raise RuntimeError(_extract_quark_error(response, "夸克取消分享失败"))
+    return {"share_ids": ids}
+
+
+def _wait_quark_share_task(
+    cookie: str,
+    task_id: str,
+    headers: Optional[Dict[str, str]] = None,
+    attempts: int = 12,
+    delay: float = 0.6,
+) -> str:
+    """等「创建分享」任务落地，返回 share_id。
+
+    分享文件夹时夸克走异步任务：创建接口只回 ``{"task_id": ..., "task_sync": false}``，
+    ``share_id`` 要轮询 ``/1/clouddrive/task`` 才有（单个小文件有时是同步返回 task_resp）。
+    """
+    hdrs = headers or _build_quark_headers(cookie)
+    for index in range(max(1, attempts)):
+        url = _build_quark_api_url(
+            "/1/clouddrive/task",
+            {
+                "pr": "ucpro",
+                "fr": "pc",
+                "uc_param_str": "",
+                "task_id": task_id,
+                "retry_index": index,
+            },
+        )
+        try:
+            response = _request_quark_json(url, hdrs, timeout=30, fallback="夸克分享任务查询失败")
+        except Exception:
+            response = {}
+        share_id = str((response.get("data") or {}).get("share_id") or "").strip()
+        if share_id:
+            return share_id
+        if index + 1 < attempts:
+            time.sleep(delay)
+    return ""
+
+
+def create_quark_share(
+    cookie: str,
+    entry_ids: List[str],
+    *,
+    expire_days: int = _QUARK_SHARE_DEFAULT_EXPIRE_DAYS,
+    receive_code: str = "",
+) -> Dict[str, Any]:
+    """把多个文件 / 文件夹打包成一个夸克分享链接。
+
+    夸克用 ``url_type`` 区分两种链接：``2`` = 带提取码的私密链接，``1`` = 无码公开链接。
+    传了提取码就是私密链接，没传就是公开链接，没有「带码但码由服务端随机生成」这种中间态。
+    """
+    normalized_cookie = str(cookie or "").strip()
+    if not normalized_cookie:
+        raise RuntimeError("Quark Cookie 未配置")
+    ids = [str(item or "").strip() for item in (entry_ids or []) if str(item or "").strip()]
+    if not ids:
+        raise RuntimeError("请选择要分享的文件")
+    try:
+        days = int(expire_days)
+    except Exception as exc:
+        raise RuntimeError("夸克分享有效期无效") from exc
+    if days not in _QUARK_SHARE_EXPIRE_TYPES:
+        raise RuntimeError("夸克分享有效期只支持 1 / 7 / 30 天或长期")
+    wanted_code = str(receive_code or "").strip().upper()
+    if wanted_code and len(wanted_code) != _QUARK_SHARE_CODE_LENGTH:
+        raise RuntimeError(f"夸克提取码需要 {_QUARK_SHARE_CODE_LENGTH} 位")
+    try:
+        headers = _build_quark_headers(normalized_cookie)
+        url = _build_quark_api_url("/1/clouddrive/share", {"pr": "ucpro", "fr": "pc", "uc_param_str": ""})
+        body: Dict[str, Any] = {
+            "fid_list": ids,
+            "url_type": 2 if wanted_code else 1,
+            "expired_type": _QUARK_SHARE_EXPIRE_TYPES[days],
+            "expired_at": 0,
+        }
+        if wanted_code:
+            body["passcode"] = wanted_code
+        response = _request_quark_json_payload(
+            url, body, headers, timeout=60, method="POST", fallback="夸克创建分享失败"
+        )
+        if not _is_quark_success(response):
+            raise RuntimeError(_extract_quark_error(response, "夸克创建分享失败"))
+        task_data = ((response.get("data") or {}).get("task_resp") or {}).get("data") or {}
+        share_id = str(task_data.get("share_id") or "").strip()
+        task_id = str((response.get("data") or {}).get("task_id") or task_data.get("task_id") or "").strip()
+        if not share_id and task_id:
+            share_id = _wait_quark_share_task(normalized_cookie, task_id, headers)
+        if not share_id:
+            # 别用 _extract_quark_error：它的 message 是 "ok"，会把真正原因盖掉。
+            hint = f"（分享任务 {task_id} 未在预期时间内完成）" if task_id else ""
+            raise RuntimeError(f"夸克创建分享失败：没有取到分享编号{hint}")
+        item = _find_quark_share(normalized_cookie, share_id, headers)
+        if not item:
+            # 建出来了却拿不到链接，就撤回，避免用户盘里多一条自己看不见的分享。
+            try:
+                delete_quark_shares(normalized_cookie, [share_id])
+            except Exception:
+                pass
+            raise RuntimeError("夸克创建了分享但没取到链接，请稍后重试")
+        pwd_id = str(item.get("pwd_id") or "").strip()
+        share_url = str(item.get("share_url") or "").strip() or (f"https://pan.quark.cn/s/{pwd_id}" if pwd_id else "")
+        if not share_url:
+            raise RuntimeError("夸克没有返回分享链接")
+        final_code = str(item.get("passcode") or "").strip().upper() or wanted_code
+        try:
+            expires_ms = int(item.get("expired_at") or 0)
+        except Exception:
+            expires_ms = 0
+        # 长期分享的 expired_at 是 2100 的占位值，按 0 上报，前端只显示「长期有效」。
+        expires_at = 0 if days < 0 else int(expires_ms / 1000)
+        mark_cookie_health_success("quark", trigger="runtime:create_quark_share")
+        return {
+            "share_code": pwd_id,
+            "share_url": share_url,
+            "receive_code": final_code,
+            "expires_at": expires_at,
+            "expire_days": days,
+            "entry_count": len(ids),
+        }
+    except Exception as exc:
+        mark_cookie_health_failure("quark", exc, trigger="runtime:create_quark_share")
+        raise
+
+
 def ensure_quark_folder_id_by_path(cookie: str, relative_path: str) -> str:
     normalized_path = normalize_relative_path(relative_path)
     if not normalized_path:
@@ -2459,6 +2651,12 @@ class QuarkProvider(CloudProvider):
     supports_upload = True
     supports_rapid_upload = True
     supports_upload_resume = False
+    supports_share_create = True
+    share_expire_days = list(_QUARK_SHARE_EXPIRE_DAYS)
+    share_code_length = _QUARK_SHARE_CODE_LENGTH
+    share_custom_code = True
+    # 夸克传了提取码就是私密链接、不传就是公开链接，两种都支持。
+    share_allow_no_code = True
 
     def list_entries_payload(self, cookie, cid="0", folders_only=False):
         return list_quark_entries_payload(cookie, cid, folders_only)
@@ -2580,6 +2778,14 @@ class QuarkProvider(CloudProvider):
 
     def delete_entries(self, cookie, entry_ids, parent_id=""):
         return delete_quark_entries(cookie, entry_ids, parent_id)
+
+    def create_share(self, cookie, entry_ids, *, expire_days=7, receive_code=""):
+        return create_quark_share(
+            cookie,
+            entry_ids,
+            expire_days=expire_days,
+            receive_code=receive_code,
+        )
 
     def upload_file(
         self,

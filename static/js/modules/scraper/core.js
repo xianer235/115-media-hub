@@ -144,6 +144,7 @@ function buildProviderOperationsFromMeta(item = {}) {
     const moveSupported = item?.supports_move === true;
     const copySupported = item?.supports_copy === true;
     const deleteSupported = item?.supports_delete === true;
+    const shareSupported = item?.supports_share_create === true;
     const scrapeSupported = browseSupported && renameSupported && moveSupported;
     return {
         browse: browseSupported,
@@ -152,8 +153,25 @@ function buildProviderOperationsFromMeta(item = {}) {
         copy: copySupported,
         move: moveSupported,
         delete: deleteSupported,
+        share: shareSupported,
         scrape: scrapeSupported,
         rollback: scrapeSupported,
+    };
+}
+
+function getShareProviderOptions() {
+    // 分享档位由后端声明（115 与夸克的枚举不同），前端只负责渲染，不硬编码。
+    const info = getProviderInfo();
+    if (!info) return null;
+    const raw = info.share_options && typeof info.share_options === 'object' ? info.share_options : null;
+    const expireDays = raw
+        ? raw.expire_days
+        : info.share_expire_days;
+    return {
+        expireDays: Array.isArray(expireDays) ? expireDays.map(Number).filter(Number.isFinite) : [],
+        codeLength: Number((raw ? raw.code_length : info.share_code_length) || 4) || 4,
+        customCode: !!(raw ? raw.custom_code : info.share_custom_code),
+        allowNoCode: !!(raw ? raw.allow_no_code : info.share_allow_no_code),
     };
 }
 
@@ -946,6 +964,19 @@ function renderSelection() {
                 fileCount ? `${fileCount} 个文件所在目录` : '',
             ].filter(Boolean).join(' + ')}——只扫这些目录，不会扫整个根目录`
             : (hasPlan ? '退出预览后再查重' : '请先勾选要查重的文件夹或文件');
+    }
+    const shareButton = document.querySelector('[data-scraper-action="open-share"]');
+    if (shareButton) {
+        // 分享只生成链接，不改文件；但选中的条目必须是这个网盘能分享的。
+        const shareSupported = supportsProviderOperation('share');
+        const canShare = !hasPlan && shareSupported && selectedEntries.length > 0;
+        shareButton.classList.toggle('hidden', hasPlan);
+        shareButton.disabled = state.loading || !canShare;
+        shareButton.classList.toggle('btn-disabled', state.loading || !canShare);
+        shareButton.title = canShare
+            ? `把勾选的 ${selectedEntries.length} 个条目打包成一个分享链接`
+            : (hasPlan ? '退出预览后再分享'
+                : (!shareSupported ? '当前网盘不支持创建分享' : '请先勾选要分享的文件夹或文件'));
     }
     const batchButton = document.querySelector('[data-scraper-action="open-batch"]');
     if (batchButton) {
@@ -3813,6 +3844,51 @@ async function getDuplicatesController() {
     return duplicatesControllerPromise;
 }
 
+let shareDialogPromise = null;
+
+async function getShareDialog() {
+    if (!shareDialogPromise) {
+        // 分享弹窗同样懒加载：不点分享就不为它多付一次请求。
+        const query = (() => {
+            try {
+                return String(window.__scraperModuleQuery || '');
+            } catch (e) {
+                return '';
+            }
+        })();
+        shareDialogPromise = import(`./share.js${query}`)
+            .then(module => module.createShareDialog({
+                getProvider: () => state.provider,
+                showToast,
+            }))
+            .catch((error) => {
+                showToast(`分享模块加载失败：${error?.message || '未知错误'}`, { tone: 'error', duration: 3200, placement: 'top-center' });
+                return null;
+            });
+    }
+    return shareDialogPromise;
+}
+
+async function openShareForSelection() {
+    // 分享是只读操作：只生成链接，不改文件、不删源，也不触发监控刷新。
+    const selected = getEffectiveSelectedEntries();
+    if (!selected.length) {
+        showToast('请先勾选要分享的文件或文件夹', { tone: 'warn', duration: 2600, placement: 'top-center' });
+        return;
+    }
+    if (!supportsProviderOperation('share')) {
+        showToast('当前网盘不支持创建分享', { tone: 'warn', duration: 2600, placement: 'top-center' });
+        return;
+    }
+    const options = getShareProviderOptions();
+    if (!options || !options.expireDays.length) {
+        showToast('当前网盘不支持创建分享', { tone: 'warn', duration: 2600, placement: 'top-center' });
+        return;
+    }
+    const dialog = await getShareDialog();
+    if (dialog) dialog.open({ entries: selected, provider: state.provider, options });
+}
+
 async function withDuplicatesPanel(handler) {
     const controller = await getDuplicatesController();
     if (controller && typeof handler === 'function') handler(controller);
@@ -3964,6 +4040,10 @@ function handleClick(event) {
     if (actionButton.closest('#scraper-selection-more-menu')) {
         // 菜单里的操作点完就收起，避免挡住了下面的文件列表还不知道已经点过。
         closeSelectionMore();
+    }
+    if (action === 'open-share') {
+        void openShareForSelection();
+        return;
     }
     if (action === 'open-duplicates') {
         void openDuplicatesForSelection();

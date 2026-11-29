@@ -196,6 +196,15 @@ class CloudProvider(ABC):
     # === 能力声明 ===
     supports_folder_browse: bool = True
     supports_share_receive: bool = True
+    # 创建分享（把盘内文件生成分享链接）。与上面的「接收分享」是两件事，不要混用。
+    supports_share_create: bool = False
+    # 可选有效期档位，单位天；-1 表示长期/永久。空列表 = 不支持创建分享。
+    share_expire_days: List[int] = []
+    share_code_length: int = 4
+    # 提取码能否由用户指定；不能指定时只能用服务端随机码。
+    share_custom_code: bool = False
+    # 能否不要提取码（115 实测不允许取消访问码）。
+    share_allow_no_code: bool = False
     supports_subscription: bool = False
     supports_offline: bool = False
     supports_fixed_share_link: bool = False
@@ -275,6 +284,24 @@ class CloudProvider(ABC):
 
     def delete_entries(self, cookie: str, entry_ids: List[str], parent_id: str = "") -> Dict[str, Any]:
         raise NotImplementedError(f"{self.label} 不支持删除")
+
+    # === 创建分享（可选，子类按能力覆写） ===
+    def create_share(
+        self,
+        cookie: str,
+        entry_ids: List[str],
+        *,
+        expire_days: int = 7,
+        receive_code: str = "",
+    ) -> Dict[str, Any]:
+        """把 entry_ids 打包成一个分享链接。
+
+        ``expire_days`` 取 ``share_expire_days`` 里的档位（-1 = 长期）；
+        ``receive_code`` 为空表示不指定提取码，由服务端生成（或不要码）。
+
+        统一返回：``{"share_url", "receive_code", "expires_at", "expire_days", "share_code"}``。
+        """
+        raise NotImplementedError(f"{self.label} 不支持创建分享")
 
     # === 上传（可选，子类按能力覆写） ===
     def upload_file(
