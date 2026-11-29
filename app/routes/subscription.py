@@ -2,7 +2,7 @@ import asyncio
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ..core import *  # noqa: F401,F403
 from ..services.subscription import (
@@ -10,6 +10,13 @@ from ..services.subscription import (
     queue_subscription_job,
     queue_subscription_jobs,
     rebuild_subscription_task_progress,
+)
+from ..services.subscription_runs import (
+    SUBSCRIPTION_RUN_PAGE_LIMIT,
+    delete_runs,
+    get_run_detail,
+    list_run_events,
+    list_runs,
 )
 
 router = APIRouter()
@@ -161,6 +168,81 @@ async def get_subscription_task_episodes(request: Request) -> Dict[str, Any]:
 async def clear_subscription_logs(request: Request) -> Dict[str, Any]:
     await clear_subscription_log_history()
     return {"ok": True}
+
+
+@router.get("/subscription/runs")
+async def get_subscription_runs(request: Request) -> Dict[str, Any]:
+    """运行记录列表：按任务/状态/时间/关键词筛选，cursor 做 keyset 分页。"""
+    query = request.query_params
+    return await asyncio.to_thread(
+        list_runs,
+        task_name=str(query.get("task", "") or "").strip(),
+        status=str(query.get("status", "") or "").strip(),
+        trigger=str(query.get("trigger", "") or "").strip(),
+        since=str(query.get("since", "") or "").strip(),
+        until=str(query.get("until", "") or "").strip(),
+        keyword=str(query.get("q", "") or "").strip(),
+        cursor=str(query.get("cursor", "") or "").strip(),
+        limit=parse_int_param(query.get("limit"), SUBSCRIPTION_RUN_PAGE_LIMIT),
+    )
+
+
+@router.get("/subscription/runs/{run_id}")
+async def get_subscription_run_detail(run_id: str) -> Any:
+    try:
+        return await asyncio.to_thread(get_run_detail, run_id)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"ok": False, "msg": "运行记录不存在"})
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": str(exc)})
+
+
+@router.get("/subscription/runs/{run_id}/events")
+async def get_subscription_run_events(run_id: str, request: Request) -> Any:
+    after_id = parse_int_param(request.query_params.get("after"), 0)
+    limit = parse_int_param(request.query_params.get("limit"), 200)
+    try:
+        return await asyncio.to_thread(list_run_events, run_id, after_id=after_id, limit=limit)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"ok": False, "msg": "运行记录不存在"})
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": str(exc)})
+
+
+@router.get("/subscription/runs/{run_id}/raw")
+async def get_subscription_run_raw(run_id: str) -> Any:
+    """原始输出：把该次运行的事件按时间顺序还原成纯文本，便于整段复制。"""
+    try:
+        payload = await asyncio.to_thread(get_run_detail, run_id)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"ok": False, "msg": "运行记录不存在"})
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": str(exc)})
+    run = payload.get("run", {}) if isinstance(payload, dict) else {}
+    lines: List[str] = [
+        f"# {run.get('task_name', '')} | {run.get('hit_label') or run.get('status_label', '')} | {run.get('started_at', '')}"
+    ]
+    for event in payload.get("events", []):
+        stamp = str(event.get("created_at", "") or "").replace("T", " ")
+        level = str(event.get("level", "") or "info").upper()
+        prefix = "" if level in ("INFO", "TASK-DIVIDER") else f"[{level}] "
+        lines.append(f"{stamp} {prefix}{event.get('title', '')}")
+    return PlainTextResponse("\n".join(lines) + "\n")
+
+
+@router.post("/subscription/runs/delete")
+async def delete_subscription_runs(request: Request) -> Dict[str, Any]:
+    data = await request.json()
+    before = str(data.get("before", "") or "").strip()
+    task_name = str(data.get("task_name", "") or "").strip()
+    scope = str(data.get("scope", "") or "").strip()
+    run_id = str(data.get("id", "") or "").strip()
+    if not before and not task_name and not scope and not run_id:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": "需要指定清理范围"})
+    deleted = await asyncio.to_thread(
+        delete_runs, before=before, task_name=task_name, scope=scope, run_id=run_id
+    )
+    return {"ok": True, "deleted": deleted}
 
 
 @router.post("/subscription/save")

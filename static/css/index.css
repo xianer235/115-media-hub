@@ -241,6 +241,40 @@
         #monitor-legacy-log-clear:disabled { cursor: not-allowed; opacity: 0.5; }
         .monitor-run-cleanup-danger { border-color: rgba(248, 113, 113, 0.7) !important; background: rgba(127, 29, 29, 0.86) !important; color: #fff1f2 !important; }
         .monitor-run-cleanup-danger:hover { background: #b91c1c !important; }
+        /* 订阅运行记录：复用监控页的运行记录外观，这里只补事件流、阶段条和详情尺寸。 */
+        .subscription-run-modal-shell { width: min(94vw, 60rem); height: min(84dvh, 48rem); max-height: min(84dvh, 48rem); display: flex; flex-direction: column; }
+        #subscription-run-modal .app-dialog-header,
+        #subscription-legacy-log-modal .app-dialog-header { flex: 0 0 auto; }
+        #subscription-run-modal .monitor-run-tabs { flex: 0 0 auto; display: flex; gap: 0.2rem; overflow-x: auto; scrollbar-width: thin; padding: 0.65rem 1.05rem; border-bottom: 1px solid var(--run-line); }
+        #subscription-run-modal .monitor-run-modal-body { flex: 1 1 0; min-height: 0; overflow: auto; padding: 1rem 1.05rem 1.3rem; }
+        .subscription-event-list { display: grid; gap: 0.28rem; }
+        .subscription-event-row { display: flex; align-items: baseline; gap: 0.55rem; padding: 0.38rem 0.5rem; border-left: 2px solid var(--run-line); border-radius: 0.35rem; background: var(--run-soft); color: var(--run-text); font-size: 0.78rem; line-height: 1.55; }
+        .subscription-event-row.is-warn { border-left-color: rgba(251, 191, 36, 0.75); background: rgba(251, 191, 36, 0.1); }
+        .subscription-event-row.is-error { border-left-color: rgba(248, 113, 113, 0.8); background: rgba(248, 113, 113, 0.12); }
+        .subscription-event-time { flex: 0 0 4.6rem; color: var(--run-muted); font-variant-numeric: tabular-nums; }
+        .subscription-event-stage { flex: 0 0 auto; padding: 0.02rem 0.34rem; border: 1px solid var(--run-line); border-radius: 999px; color: var(--run-muted); font-size: 0.66rem; font-weight: 700; white-space: nowrap; }
+        .subscription-event-text { flex: 1 1 auto; min-width: 0; color: var(--run-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+        .subscription-stage-timeline { display: grid; gap: 0.45rem; margin: 0.45rem 0 0; }
+        .subscription-stage-row { display: grid; grid-template-columns: 5rem minmax(0, 1fr) auto; gap: 0.6rem; align-items: center; color: var(--run-text); font-size: 0.76rem; }
+        .subscription-stage-bar { height: 6px; overflow: hidden; border-radius: 999px; background: var(--run-soft); }
+        .subscription-stage-bar span { display: block; height: 100%; border-radius: 999px; background: #38bdf8; }
+        .subscription-stage-row.is-error .subscription-stage-bar span { background: #fb7185; }
+        .subscription-run-raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--run-text); font: 0.76rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        /* 订阅记录的主标签是「命中 E1-E3」这类结果文字，比监控页的固定宽度状态词更长。 */
+        #subscription-run-list .monitor-run-side { flex: 0 0 auto; max-width: 42%; }
+        #subscription-run-list .monitor-run-status { white-space: normal; text-align: right; overflow-wrap: anywhere; }
+        #subscription-run-list .monitor-run-side .monitor-run-kind-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+        /* ID 选择器优先级高于 .hidden，隐藏必须显式写一条，否则「没有更多」时分页栏还在。 */
+        #subscription-run-more { display: flex; align-items: center; justify-content: center; gap: 0.65rem; flex-wrap: wrap; }
+        #subscription-run-more.hidden { display: none; }
+        #subscription-run-more-btn.hidden { display: none; }
+        .monitor-run-pagination-info { color: var(--run-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+        @media (max-width: 640px) {
+            .subscription-run-modal-shell { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+            .subscription-stage-row { grid-template-columns: 4.2rem minmax(0, 1fr); row-gap: 0.2rem; }
+            .subscription-stage-row .monitor-run-meta { grid-column: 1 / -1; }
+            .subscription-event-time { flex-basis: 3.6rem; }
+        }
         @media (max-width: 640px) {
             .monitor-runs-head { flex-direction: column; }
             .monitor-runs-actions { width: 100%; }

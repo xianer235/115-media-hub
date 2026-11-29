@@ -18,16 +18,78 @@
             </div>
 
             <div class="group-card">
-                <div class="flex justify-between items-center mb-4">
-                    <h3 class="group-title mb-0">订阅日志</h3>
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <div id="subscription-log-load-summary" class="text-xs text-slate-400">暂无任务日志</div>
-                        <button id="subscription-log-load-more" type="button" onclick="loadEarlierSubscriptionLogs()" class="log-header-btn">加载更早 1 条</button>
-                        <button onclick="clearSubscriptionLogs()" class="log-header-btn">清空日志</button>
+                <div class="monitor-runs-head">
+                    <div>
+                        <h3 class="group-title mb-0">运行记录</h3>
+                        <div id="subscription-run-summary" class="text-xs text-slate-400 mt-2">暂无运行记录</div>
+                    </div>
+                    <div class="monitor-runs-actions">
+                        <button type="button" onclick="refreshSubscriptionRuns({ reset: true })" class="log-header-btn">刷新记录</button>
+                        <button type="button" onclick="clearSubscriptionRuns()" class="log-header-btn">清空记录</button>
                     </div>
                 </div>
-                <div class="bg-slate-950/80 rounded-3xl border border-slate-800 p-4 shadow-inner">
-                    <div id="subscription-log-box" class="overflow-y-auto font-mono text-[13px] p-2"></div>
+                <div class="monitor-run-filters" aria-label="运行记录筛选">
+                    <select id="subscription-run-task-filter" aria-label="按订阅任务筛选" class="monitor-run-filter" onchange="applySubscriptionRunFilters()">
+                        <option value="">全部订阅任务</option>
+                    </select>
+                    <select id="subscription-run-status-filter" aria-label="按运行结果筛选" class="monitor-run-filter" onchange="applySubscriptionRunFilters()">
+                        <option value="">全部结果</option>
+                        <option value="hit">命中</option>
+                        <option value="miss">未命中</option>
+                        <option value="running">运行中</option>
+                        <option value="attention">需处理</option>
+                    </select>
+                    <select id="subscription-run-range-filter" aria-label="按时间范围筛选" class="monitor-run-filter" onchange="applySubscriptionRunFilters()">
+                        <option value="">全部时间</option>
+                        <option value="1">今天</option>
+                        <option value="7">最近 7 天</option>
+                        <option value="30">最近 30 天</option>
+                    </select>
+                    <input id="subscription-run-keyword" class="monitor-run-filter" type="search" placeholder="搜任务名或日志内容" aria-label="搜索任务名或日志内容" onkeydown="if (event.key === 'Enter') applySubscriptionRunFilters()">
+                    <button id="subscription-run-filter-reset" type="button" class="log-header-btn monitor-run-filter-reset hidden" onclick="resetSubscriptionRunFilters()">重置筛选</button>
                 </div>
+                <div id="subscription-run-list" class="monitor-run-list" aria-live="polite"></div>
+                <div id="subscription-run-more" class="monitor-run-pagination-bottom hidden">
+                    <span id="subscription-run-pagination-info" class="monitor-run-pagination-info"></span>
+                    <button id="subscription-run-more-btn" type="button" class="log-header-btn" onclick="loadMoreSubscriptionRuns()">加载更多</button>
+                </div>
+                <div class="monitor-legacy-log-link"><button type="button" onclick="openSubscriptionLegacyLogs()">查看原始文本日志</button></div>
+            </div>
+        </div>
+
+        <div id="subscription-run-modal" class="app-dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="subscription-run-modal-title">
+            <div class="app-dialog-shell subscription-run-modal-shell">
+                <div class="app-dialog-header">
+                    <div>
+                        <div class="app-dialog-eyebrow">运行记录</div>
+                        <div id="subscription-run-modal-title" class="app-dialog-title">--</div>
+                        <div id="subscription-run-modal-meta" class="monitor-run-modal-meta"></div>
+                    </div>
+                    <div class="app-dialog-header-actions">
+                        <button type="button" class="log-header-btn" onclick="refreshSubscriptionRunDetail()" aria-label="刷新运行详情">刷新</button>
+                        <button type="button" class="log-header-btn" onclick="deleteSubscriptionRun()" aria-label="删除这条运行记录">删除记录</button>
+                        <button type="button" class="app-dialog-close" onclick="closeSubscriptionRunDetail()" aria-label="关闭运行详情" title="关闭运行详情">×</button>
+                    </div>
+                </div>
+                <div id="subscription-run-modal-tabs" class="monitor-run-tabs" role="tablist" aria-label="运行详情分类"></div>
+                <div id="subscription-run-modal-body" class="monitor-run-modal-body" tabindex="0"></div>
+            </div>
+        </div>
+
+        <div id="subscription-legacy-log-modal" class="app-dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="subscription-legacy-log-title">
+            <div class="app-dialog-shell subscription-run-modal-shell">
+                <div class="app-dialog-header">
+                    <div>
+                        <div class="app-dialog-eyebrow">兜底</div>
+                        <div id="subscription-legacy-log-title" class="app-dialog-title">原始文本日志</div>
+                    </div>
+                    <div class="app-dialog-header-actions">
+                        <button type="button" class="log-header-btn" onclick="clearSubscriptionLegacyLogs()">清空文本日志</button>
+                        <button type="button" class="app-dialog-close" onclick="closeSubscriptionLegacyLogs()" aria-label="关闭原始文本日志">关闭</button>
+                    </div>
+                </div>
+                <div class="monitor-legacy-log-hint">每次运行都会往文本日志写一份（单文件 5MB 后轮转，保留 3 份）。这里只显示最近几次运行的原文，查历史请用上面的「运行记录」。清空会删除文本日志及其轮转备份，不影响运行记录。</div>
+                <pre id="subscription-legacy-log-body" class="monitor-legacy-log-body">正在加载...</pre>
+                <div id="subscription-legacy-log-status" class="monitor-legacy-log-status" role="status" aria-live="polite"></div>
             </div>
         </div>

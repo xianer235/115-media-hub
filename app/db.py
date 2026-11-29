@@ -598,6 +598,46 @@ def ensure_db() -> None:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_media_hash_cache_updated_ts ON media_hash_cache(updated_ts)"
             )
+            # 订阅运行记录：一次订阅执行一条，取代「在一条文本时间轴里翻找」。
+            # 文本日志继续写盘作为兜底，但页面查历史走这两张表。
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS subscription_runs (
+                    id TEXT PRIMARY KEY,
+                    task_name TEXT NOT NULL DEFAULT '',
+                    media_type TEXT NOT NULL DEFAULT '',
+                    provider TEXT NOT NULL DEFAULT '',
+                    trigger TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'running',
+                    summary TEXT NOT NULL DEFAULT '',
+                    reason_code TEXT NOT NULL DEFAULT '',
+                    error_text TEXT NOT NULL DEFAULT '',
+                    -- 运行结果是否命中：'' 未收尾 / hit 命中 / miss 未命中。
+                    -- 列表要按「命中/未命中」筛选，单独存列比解析 result_json 稳。
+                    hit_state TEXT NOT NULL DEFAULT '',
+                    result_json TEXT NOT NULL DEFAULT '{}',
+                    started_at TEXT NOT NULL DEFAULT '',
+                    finished_at TEXT NOT NULL DEFAULT '',
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    event_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS subscription_run_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    stage TEXT NOT NULL DEFAULT '',
+                    level TEXT NOT NULL DEFAULT 'info',
+                    event TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL DEFAULT '',
+                    detail_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
             cursor.execute("PRAGMA table_info(cross_copy_jobs)")
             cross_copy_job_columns = {str(row[1]) for row in cursor.fetchall()}
             if "source_share_url" not in cross_copy_job_columns:
@@ -706,6 +746,27 @@ def ensure_db() -> None:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_monitor_runs_list ON monitor_runs(parent_run_id, updated_at DESC)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_monitor_runs_task_status ON monitor_runs(task_name, status, updated_at DESC)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_monitor_run_events_run_category ON monitor_run_events(run_id, category, id)")
+            # `subscription_runs` 建表之后才补的列，老库需要 ALTER 一次（CREATE TABLE IF NOT EXISTS 不会加列）。
+            cursor.execute("PRAGMA table_info(subscription_runs)")
+            subscription_run_columns = {str(row[1]) for row in cursor.fetchall()}
+            if "hit_state" not in subscription_run_columns:
+                cursor.execute("ALTER TABLE subscription_runs ADD COLUMN hit_state TEXT NOT NULL DEFAULT ''")
+            # 列表默认按开始时间倒序翻页，游标用 (started_at, id) 做 keyset。
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_subscription_runs_started ON subscription_runs(started_at DESC, id DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_subscription_runs_task_started ON subscription_runs(task_name, started_at DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_subscription_runs_status_started ON subscription_runs(status, started_at DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_subscription_runs_hit_started ON subscription_runs(hit_state, started_at DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_subscription_run_events_run ON subscription_run_events(run_id, id)"
+            )
             # `related_run_id` 不是 monitor_run_links 主键前缀，缺了它时列表查询会对每条
             # 运行记录整表扫描一遍子运行关联（实测 1.7 万条记录从 0.9ms 变成 137ms）。
             cursor.execute(

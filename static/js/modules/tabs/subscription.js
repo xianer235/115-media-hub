@@ -3,6 +3,8 @@ export async function ensureTabData(context) {
         await context.refreshSubscriptionState();
         context.moduleVisitState.subscription = true;
     }
+    // 运行记录是独立数据源（分页 + 筛选），进页面时按需拉取。
+    window.startSubscriptionRunsModule?.();
 }
 
 function mergeSubscriptionTaskUpdates(tasks = [], updates = []) {
@@ -73,14 +75,9 @@ export function applySubscriptionState(data, {
         if (typeof renderSubscriptionTasks === 'function') renderSubscriptionTasks();
         if (typeof setLastSubscriptionRenderKey === 'function') setLastSubscriptionRenderKey(renderKey);
     }
-    if (Array.isArray(data.logs) && typeof applySubscriptionLogs === 'function') {
-        applySubscriptionLogs(data.logs);
-    } else if (Array.isArray(data.logs) && typeof renderSubscriptionLogs === 'function') {
-        renderSubscriptionLogs();
-    }
-    if (typeof applySubscriptionLogMeta === 'function') {
-        applySubscriptionLogMeta(data.log_meta || { latest_seq: data.log_total || 0 });
-    }
+    // 日志不再走全局文本时间轴：页面显示的是「运行记录」，由 runs.js 自己分页拉取。
+    // 这里只发一个节流刷新信号，避免每次状态推送都重画列表。
+    window.scheduleSubscriptionRunsRefresh?.();
 }
 
 export async function refreshSubscriptionState({ applySubscriptionState, compact = false } = {}) {

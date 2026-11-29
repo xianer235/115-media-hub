@@ -137,10 +137,9 @@
                 renderSubscriptionTasks();
                 lastSubscriptionRenderKey = renderKey;
             }
-            if (Array.isArray(data.logs)) applySubscriptionLogs(data.logs);
-            applySubscriptionLogMeta(data.log_meta || { latest_seq: data.log_total || 0 });
+            // 日志改为「运行记录」后不再走这条全局时间轴；只发节流刷新信号。
+            window.scheduleSubscriptionRunsRefresh?.();
         }
-
         function buildSubscriptionTaskIntro(task, {
             status = 'idle',
             queued = false,

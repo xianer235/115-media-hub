@@ -7577,6 +7577,27 @@ async def write_subscription_log(text: str, level: str = "info", compact: Option
     }
     _append_status_log_entry(subscription_status["logs"], ui_log_entry)
     schedule_ui_state_push()
+    # 运行记录：同一次执行的日志行按 run_id 收成一条运行 + 事件流。
+    # 页面查历史走这两张表，文本日志只作为兜底；写失败不打断订阅主流程。
+    run_id = str(context.get("run_id", "") or "").strip()
+    if run_id:
+        try:
+            from .services.subscription_runs import record_log_line
+
+            await asyncio.to_thread(
+                record_log_line,
+                run_id=run_id,
+                text=str(text or ""),
+                level=resolved_level,
+                event=event,
+                stage=stage,
+                reason_code=reason_code,
+                title=display_text,
+                context=dict(context),
+                created_at=datetime.now().isoformat(timespec="seconds"),
+            )
+        except Exception:
+            pass
     try:
         await asyncio.to_thread(append_log_file, SUBSCRIPTION_LOG_PATH, line)
         await asyncio.to_thread(append_log_file, SUBSCRIPTION_EVENT_LOG_PATH, safe_json_dumps(event_payload))
