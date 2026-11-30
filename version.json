@@ -1,8 +1,8 @@
 {
-  "version": "0.16.20",
-  "buildDate": "2026-11-30T07:40:00+08:00",
+  "version": "0.16.21",
+  "buildDate": "2026-11-30T18:45:00+08:00",
   "notes": [
-    "文件管理多了「分享」：勾选几个文件夹/文件合成一个网盘分享链接；订阅页日志改成按次运行记录"
+    "关于页新增「支持这个项目」赞赏入口；修容器启动一分多钟后整站转圈（极影视刷新卡住事件循环）"
   ],
   "changelogUrl": "https://github.com/xianer235/115-media-hub/blob/main/CHANGELOG.md",
   "projectUrl": "https://github.com/xianer235/115-media-hub"
