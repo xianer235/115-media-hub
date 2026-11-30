@@ -739,8 +739,17 @@ async def handle(method: str, path: str, query: str, headers: Dict[str, str], bo
             return await asyncio.to_thread(
                 _aggregate_items, upstream, upstream_path, query, hdrs
             )
-        return _forward_json(
-            upstream, method, upstream_path, query, body, hdrs, read_timeout=120
+        # 非全库扫描同样要挪出事件循环：单次读超时 120s、连接中断还重试 3 次，
+        # 同步调用期间 uvicorn 一个请求都处理不了（Seerr 轮询 Items/Latest 时面板整站卡死）。
+        return await asyncio.to_thread(
+            _forward_json,
+            upstream,
+            method,
+            upstream_path,
+            query,
+            body,
+            hdrs,
+            120,
         )
 
     status, resp_headers, parsed = await fetch_upstream(upstream_headers)
@@ -751,7 +760,7 @@ async def handle(method: str, path: str, query: str, headers: Dict[str, str], bo
         lock = _RELOGIN_LOCKS.setdefault(key, asyncio.Lock())
         async with lock:
             try:
-                token_info = _relogin(settings)
+                token_info = await asyncio.to_thread(_relogin, settings)
             except Exception as exc:
                 logger.warning("emby-bridge 重登失败：%s", exc)
                 return status, resp_headers, parsed

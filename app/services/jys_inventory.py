@@ -407,7 +407,10 @@ async def jys_inventory_watcher() -> None:
     await asyncio.sleep(60)
     while True:
         try:
-            refresh_jys_inventory()
+            # refresh_jys_inventory 内部是同步 urllib 请求（单页读超时 120s、失败还重试）
+            # 加同步 SQLite 写入，直接在这里调用会把 uvicorn 主事件循环按住不放——
+            # 真机表现就是「容器起来一分多钟后整个面板一直转圈」，必须丢进线程。
+            await asyncio.to_thread(refresh_jys_inventory)
         except Exception as exc:  # noqa: BLE001 - 定时任务不能把循环打死
             logger.warning("jys_inventory 定时刷新失败：%s", exc)
         await asyncio.sleep(REFRESH_INTERVAL_SECONDS)

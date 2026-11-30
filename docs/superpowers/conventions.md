@@ -11,6 +11,7 @@
 - **共享状态中心**：`app/core.py` 是模块级共享状态中心（`task_status`、`monitor_status`、`subscription_status`、各队列等），路由统一 `from ..core import *`。改状态前先确认是不是这里定义的。
 - **请求链路**：`main.py` → `app/main.py` → `app/core.py` → `app/routes/*` → `app/services/*` → `app/providers/*`。定位问题时按这条链走。
 - **后台任务**：`app/background.py:73` 的 `submit_background(job_factory, ...)` 把长任务丢到独立线程的事件循环；不要在请求协程里直接跑长任务，也不要占用共享后台循环做慢请求。
+- **协程里禁止同步 I/O**：`urllib` / `requests` / `sqlite` / `time.sleep` 这类同步调用只要出现在 `async def` 里，就会按住 uvicorn 主事件循环，**整站一起转圈**（连 `/login` 和静态文件都不响应），而且表象很像网络/DNS/代理问题，极难往代码上想。一律 `await asyncio.to_thread(...)`，长任务走 `submit_background`。2026-11-30 实例：`jys_inventory_watcher` 直接调同步 `refresh_jys_inventory()`（单页读超时 120s + 重试 3 次），容器启动 60 秒后必卡死数分钟；`emby_bridge.handle` 的非全库转发、401 重登同样同步。排查手段：`py-spy dump --pid 1` 看 `MainThread` 停在哪个 `SSLSocket.read`。
 - **provider 注册**：provider 通过 `app/providers/registry.py:10` 的 `register()` 自注册，`app/core.py` 底部 import 触发。新增网盘要同时补注册、能力声明和前端 provider 列表。
 - **命名约定**：`normalize_*` 负责校验/归一化入参，`build_*` 负责构造响应，保持这个分工。
 - **网盘路径输入必须有选择器**：设置页 / 弹窗里凡是让用户填「115 或某网盘目录」的地方，都要给「选择目录」按钮，复用文件夹监控那套目录弹窗（`openMonitorFolderModal('', provider, { onPick })` 回调模式，回传 `relative_path` 不带挂载前缀），手填只作为兜底，不要要求用户自己记 `/115` 前缀和目录名。本地磁盘路径（容器内暂存目录）走存储位置那套候选目录探测，两者别混。
