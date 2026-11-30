@@ -217,7 +217,7 @@
 | `templates/partials/pages/recommendation.html` | 资源推荐 |
 | `templates/partials/pages/subscription.html` | 影视订阅 |
 | `templates/partials/pages/scraper.html` | 文件管理（含「扫描监控」按钮） |
-| `templates/partials/pages/monitor_about.html` | 文件夹监控 + 关于 |
+| `templates/partials/pages/monitor_about.html` | 文件夹监控 + 关于（含「支持这个项目」赞赏区块，二维码图片放 `static/img/sponsor-wechat.jpg`、可选的 `sponsor-alipay.jpg`；文件名必须全小写，模板会先试 `.jpg` 再退回 `.png`） |
 | `templates/partials/pages/task.html` | 目录树同步 |
 | `templates/partials/pages/settings.html` | 参数配置 |
 

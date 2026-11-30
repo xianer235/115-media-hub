@@ -151,6 +151,10 @@
                         <span>关于</span>
                         <span class="shell-more-meta">版本与说明</span>
                     </button>
+                    <button type="button" class="shell-more-item" onclick="openAboutSupport()">
+                        <span>支持这个项目</span>
+                        <span class="shell-more-meta">自愿赞赏</span>
+                    </button>
                     <a href="/logout" class="shell-more-item shell-more-item-danger" aria-label="退出登录">退出登录</a>
                 </div>
             </header>
@@ -260,6 +264,8 @@
                     <span>版本 <b id="version-text" class="text-slate-300">--</b></span>
                     <span class="hidden sm:inline text-slate-600">|</span>
                     <a class="footer-link" href="https://github.com/xianer235/115-media-hub" target="_blank" rel="noopener noreferrer">GitHub 项目主页</a>
+                    <span class="hidden sm:inline text-slate-600">|</span>
+                    <button type="button" class="footer-link footer-link-button" onclick="openAboutSupport()">支持这个项目</button>
                 </div>
             </footer>
         </div>

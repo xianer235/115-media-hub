@@ -672,6 +672,14 @@
             syncShellMoreMenuState();
         }
 
+        // 「支持这个项目」入口：切到关于页并滚到赞赏区块，不新占一个一级导航位
+        function openAboutSupport() {
+            void switchTab('about').then(() => {
+                const target = document.getElementById('about-support');
+                if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+        }
+
         function syncMainTabRowState() {
             document.querySelectorAll('[data-tab-target]').forEach((button) => {
                 const target = String(button.dataset.tabTarget || '').trim();

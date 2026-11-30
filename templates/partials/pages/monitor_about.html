@@ -163,4 +163,34 @@
                 </div>
                 <div id="about-version-hint" class="text-xs text-slate-400 mt-4">提示：如果检测到新版本，顶部会出现轻提醒，并可直接跳转本页。</div>
             </div>
+
+            <div id="about-support" class="group-card">
+                <h3 class="group-title">支持这个项目</h3>
+                <p class="about-support-lead">
+                    项目免费开源，没有付费版，所有功能也不需要付费。如果它替你省下了时间，可以随手赞赏一下——纯属自愿，不赞赏也能完整使用全部功能。
+                </p>
+                <div class="about-support-body">
+                    <p class="about-support-empty">赞赏码图片还没有放置：把 <code>sponsor-wechat.jpg</code>（和可选的 <code>sponsor-alipay.jpg</code>）放进仓库的 <code>static/img/</code> 目录，刷新本页就会出现。用 png 也可以，文件名换成 <code>.png</code> 即可。</p>
+                    <div class="about-sponsor-qrs">
+                        <figure class="about-sponsor-qr">
+                            <a class="about-sponsor-qr-link" href="/static/img/sponsor-wechat.jpg?v={{ asset_version }}" target="_blank" rel="noopener noreferrer" title="点击查看原图">
+                                <img src="/static/img/sponsor-wechat.jpg?v={{ asset_version }}" data-fallback="/static/img/sponsor-wechat.png?v={{ asset_version }}" alt="微信赞赏码" loading="lazy" onload="this.closest('.about-support-body').querySelector('.about-support-empty').classList.add('hidden')" onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.removeAttribute('data-fallback');}else{this.closest('.about-sponsor-qr').classList.add('is-missing');}">
+                            </a>
+                            <figcaption>微信赞赏</figcaption>
+                        </figure>
+                        <figure class="about-sponsor-qr">
+                            <a class="about-sponsor-qr-link" href="/static/img/sponsor-alipay.jpg?v={{ asset_version }}" target="_blank" rel="noopener noreferrer" title="点击查看原图">
+                                <img src="/static/img/sponsor-alipay.jpg?v={{ asset_version }}" data-fallback="/static/img/sponsor-alipay.png?v={{ asset_version }}" alt="支付宝收款码" loading="lazy" onload="this.closest('.about-support-body').querySelector('.about-support-empty').classList.add('hidden')" onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.removeAttribute('data-fallback');}else{this.closest('.about-sponsor-qr').classList.add('is-missing');}">
+                            </a>
+                            <figcaption>支付宝</figcaption>
+                        </figure>
+                    </div>
+                    <div class="about-support-notes">
+                        <p>屏幕上的二维码如果扫不出来，点一下可以看原图，放大后就好扫了。</p>
+                        <p>微信赞赏码单笔上限 200 元，可选金额 6.6 / 16.6 / 36 / 66 / 128 / 200，也可以自己填。</p>
+                        <p>赞赏是对本项目已有免费工作的自愿支持，不构成任何服务购买，也不附带任何功能、优先权或资源。</p>
+                        <p>本项目不提供、不托管、不分发任何音视频内容；所有文件由用户自行获取，并存放在用户自己的网盘账号中。</p>
+                    </div>
+                </div>
+            </div>
         </div>

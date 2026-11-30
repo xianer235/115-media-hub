@@ -2034,6 +2034,13 @@
         html.theme-day .help-rich-example b { color: #047857 !important; }
         .footer-link { color: #38bdf8; text-decoration: underline; text-underline-offset: 3px; }
         .footer-link:hover { color: #7dd3fc; }
+        .footer-link-button {
+            background: none;
+            border: 0;
+            padding: 0;
+            font: inherit;
+            cursor: pointer;
+        }
         .global-toast-stack {
             position: fixed;
             z-index: 90;
@@ -7410,6 +7417,107 @@
             color: #fffbeb;
             background: linear-gradient(135deg, #d97706, #b45309);
             border-color: rgba(251, 191, 36, 0.45);
+        }
+        /* 关于页「支持这个项目」：二维码在日/夜间都保持白底，深色底上会扫不出来 */
+        #page-about .about-support-lead {
+            margin-top: 0.5rem;
+            font-size: 0.82rem;
+            line-height: 1.75;
+            color: #94a3b8;
+        }
+        #page-about .about-support-body {
+            display: grid;
+            /* 第一列跟着二维码实际宽度走，避免只放一张时右边空出一大块 */
+            grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+            gap: 1rem 1.6rem;
+            align-items: start;
+            margin-top: 1rem;
+        }
+        #page-about .about-support-empty {
+            grid-column: 1 / -1;
+            margin: 0;
+            padding: 0.65rem 0.8rem;
+            border-radius: 0.8rem;
+            border: 1px dashed rgba(148, 163, 184, 0.45);
+            font-size: 0.75rem;
+            line-height: 1.6;
+            color: #94a3b8;
+        }
+        #page-about .about-support-empty code {
+            padding: 0 0.25rem;
+            border-radius: 0.3rem;
+            background: rgba(148, 163, 184, 0.16);
+            font-size: 0.72rem;
+        }
+        #page-about .about-sponsor-qrs {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 1rem;
+        }
+        /* 只有一张二维码时不要留空轨道：否则图片和右侧说明之间会空出一整列 */
+        #page-about .about-sponsor-qrs:has(> .about-sponsor-qr.is-missing),
+        #page-about .about-sponsor-qrs:has(> .about-sponsor-qr:only-child) {
+            grid-template-columns: minmax(0, 1fr);
+        }
+        #page-about .about-sponsor-qr {
+            margin: 0;
+            max-width: 340px;
+            padding: 0.6rem;
+            border-radius: 0.9rem;
+            background: #ffffff;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            box-shadow: 0 10px 22px rgba(2, 6, 23, 0.22);
+        }
+        #page-about .about-sponsor-qr.is-missing { display: none; }
+        /* 单张时没有并排的第二张，可以放到更大，横屏也不用凑近看 */
+        #page-about .about-sponsor-qrs > .about-sponsor-qr:only-child,
+        #page-about .about-sponsor-qrs:has(> .about-sponsor-qr.is-missing) > .about-sponsor-qr:not(.is-missing) {
+            width: 460px;
+            max-width: 100%;
+        }
+        #page-about .about-sponsor-qr-link {
+            display: block;
+            cursor: zoom-in;
+            border-radius: 0.55rem;
+            overflow: hidden;
+        }
+        #page-about .about-sponsor-qr img {
+            display: block;
+            width: 100%;
+            height: auto;
+            border-radius: 0.55rem;
+        }
+        #page-about .about-sponsor-qr figcaption {
+            margin-top: 0.5rem;
+            text-align: center;
+            font-size: 0.74rem;
+            font-weight: 800;
+            color: #475569;
+        }
+        #page-about .about-support-notes p {
+            margin: 0 0 0.5rem;
+            font-size: 0.78rem;
+            line-height: 1.75;
+            color: #94a3b8;
+        }
+        #page-about .about-support-notes p:last-child { margin-bottom: 0; }
+        html.theme-day #page-about .about-support-lead,
+        html.theme-day #page-about .about-support-notes p,
+        html.theme-day #page-about .about-support-empty { color: #475569; }
+        html.theme-day #page-about .about-sponsor-qr { box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12); }
+        @media (max-width: 720px) {
+            #page-about .about-support-body { grid-template-columns: minmax(0, 1fr); }
+            /* 手机上二维码单独占一行、铺满内容宽度，扫码时不用把手机凑到屏幕前 */
+            #page-about .about-sponsor-qrs {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 0.9rem;
+            }
+            #page-about .about-sponsor-qr,
+            #page-about .about-sponsor-qr:only-child {
+                max-width: 100%;
+                width: 100%;
+            }
+            #page-about .about-sponsor-qr figcaption { font-size: 0.8rem; }
         }
         @media (max-width: 1024px) {
             #main-nav-actions { width: auto; justify-content: flex-end; }
