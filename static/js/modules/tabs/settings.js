@@ -609,7 +609,8 @@ function collectSettingsPayload({
         'servarr_tv_savepath',
         'emby_bridge_upstream',
         'emby_bridge_username',
-        'emby_bridge_password'
+        'emby_bridge_password',
+        'jys_inventory_refresh_hours'
     ];
     const sensitiveFieldSet = new Set(Array.isArray(sensitiveSettingFields) ? sensitiveSettingFields : []);
     standardIds.forEach((id) => {
@@ -673,6 +674,9 @@ function collectSettingsPayload({
 
     const rawTgSyncLimit = parseInt(document.getElementById('tg_channel_sync_limit')?.value || '', 10);
     cfg.tg_channel_sync_limit = Math.min(30, Math.max(1, Number.isFinite(rawTgSyncLimit) ? rawTgSyncLimit : 10));
+
+    const rawJysRefreshHours = parseInt(document.getElementById('jys_inventory_refresh_hours')?.value || '', 10);
+    cfg.jys_inventory_refresh_hours = Math.min(720, Math.max(1, Number.isFinite(rawJysRefreshHours) ? rawJysRefreshHours : 24));
 
     cfg.monitor_tasks = typeof getMonitorTasks === 'function' ? (getMonitorTasks() || []) : [];
 
@@ -2111,6 +2115,8 @@ export async function saveSettings({
         if (typeof refreshResourceState === 'function') void refreshResourceState({ allowSearch: false });
         if (typeof refreshSign115Status === 'function') void refreshSign115Status(false);
         refreshSettingsSectionSummaries();
+        // 刷新间隔改完，库存索引状态里的「每 N 小时自动刷新」要跟着变。
+        if (typeof window.loadJysInventoryStatus === 'function') void window.loadJysInventoryStatus();
         return true;
     }
 

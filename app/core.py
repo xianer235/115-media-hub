@@ -555,6 +555,11 @@ API_115_LIST_CACHE_MAX_ROWS = max(
     200,
     int(os.environ.get("API_115_LIST_CACHE_MAX_ROWS", 2000) or 2000),
 )
+# 极影视库存索引自动刷新间隔（小时）。默认每天一次；上下限同时给设置页做校验，
+# jys_inventory.normalize_refresh_hours 也引用这几个值，避免两处各写一套。
+JYS_INVENTORY_REFRESH_HOURS_DEFAULT = 24
+JYS_INVENTORY_REFRESH_HOURS_MIN = 1
+JYS_INVENTORY_REFRESH_HOURS_MAX = 720
 COOKIE_HEALTH_PROVIDERS: Tuple[str, ...] = ("115", "quark")  # Will be dynamically built after providers load
 
 def get_cookie_health_providers() -> Tuple[str, ...]:
@@ -960,6 +965,8 @@ _SETTINGS_CONFIG_KEY_ORDER_AFTER_AUTH: Tuple[str, ...] = (
     "servarr_default_savepath",
     "servarr_movie_savepath",
     "servarr_tv_savepath",
+    # 极影视库存索引自动刷新间隔（小时）
+    "jys_inventory_refresh_hours",
     # 其他页面维护的数据
     "mount_points",
     "monitor_tasks",
@@ -1020,6 +1027,7 @@ def default_config() -> Dict[str, Any]:
         "servarr_default_savepath": "",
         "servarr_movie_savepath": "",
         "servarr_tv_savepath": "",
+        "jys_inventory_refresh_hours": JYS_INVENTORY_REFRESH_HOURS_DEFAULT,
         "strm_proxy_base_url": "",
         "api_115_rate_limit_seconds": API_115_RATE_LIMIT_SECONDS,
         "api_115_list_cache_ttl_seconds": API_115_LIST_CACHE_TTL_SECONDS,
@@ -3309,6 +3317,19 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         merged["tmdb_region"] = "CN"
     if "tmdb_cache_ttl_hours" not in merged:
         merged["tmdb_cache_ttl_hours"] = 24
+    # 极影视库存索引刷新间隔：老配置没有这个键，按默认 24 小时补上；越界值夹回范围内。
+    raw_jys_refresh = merged.get(
+        "jys_inventory_refresh_hours", JYS_INVENTORY_REFRESH_HOURS_DEFAULT
+    )
+    if raw_jys_refresh is None or (isinstance(raw_jys_refresh, str) and not raw_jys_refresh.strip()):
+        raw_jys_refresh = JYS_INVENTORY_REFRESH_HOURS_DEFAULT
+    try:
+        jys_refresh_hours = int(float(raw_jys_refresh))
+    except (TypeError, ValueError):
+        jys_refresh_hours = JYS_INVENTORY_REFRESH_HOURS_DEFAULT
+    merged["jys_inventory_refresh_hours"] = max(
+        JYS_INVENTORY_REFRESH_HOURS_MIN, min(JYS_INVENTORY_REFRESH_HOURS_MAX, jys_refresh_hours)
+    )
     if "ai_match_enabled" not in merged:
         merged["ai_match_enabled"] = False
     if "ai_match_base_url" not in merged:

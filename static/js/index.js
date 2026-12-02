@@ -2399,7 +2399,7 @@
                 <div class="help-rich-title">首次配置顺序</div>
                 <div class="help-rich-text">1）填极影视地址（通常 <code>http://极空间内网IP:8021</code>）与媒体库账号密码（不是极空间登录号）。</div>
                 <div class="help-rich-text">2）点「测试连通性」确认能登录并读到媒体库列表。</div>
-                <div class="help-rich-text">3）点「立即刷新库存索引」。首次启用必须点一次，之后每天自动刷新一次。</div>
+                <div class="help-rich-text">3）点「立即刷新库存索引」。首次启用必须点一次，之后按「库存索引自动刷新间隔」定时刷新（默认每 24 小时一次）。</div>
             </div>
             <div class="help-rich-section">
                 <div class="help-rich-title">Seerr 侧怎么接</div>
@@ -3759,6 +3759,8 @@
             const seasonCount = Number(data.season_count || 0);
             if (seasonCount > 0) parts.push('其中剧集季 ' + seasonCount + ' 条');
             if (lastRun) parts.push('上次刷新 ' + escapeHtml(lastRun));
+            const refreshHours = Number(data.refresh_hours || 0);
+            if (refreshHours > 0) parts.push('每 ' + refreshHours + ' 小时自动刷新');
             statusEl.innerHTML = '<div class="tg-proxy-status-title">库存索引</div>' +
                 '<div class="tg-proxy-status-meta">' + escapeHtml(parts.join(' · ')) + '</div>';
         }

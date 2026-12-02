@@ -359,5 +359,68 @@ class RefreshFailureTest(unittest.TestCase):
                          "极影视登录未返回用户 ID / token")
 
 
+class RefreshIntervalTest(unittest.TestCase):
+    """设置页的「自动刷新间隔」：越界/非法值要夹回 1~720 小时，默认 24。"""
+
+    def test_defaults_to_24_when_missing(self):
+        self.assertEqual(jys.normalize_refresh_hours(None), 24)
+        self.assertEqual(jys.normalize_refresh_hours(""), 24)
+
+    def test_keeps_valid_hours(self):
+        self.assertEqual(jys.normalize_refresh_hours(6), 6)
+        self.assertEqual(jys.normalize_refresh_hours("12"), 12)
+        self.assertEqual(jys.normalize_refresh_hours(5.9), 5)
+
+    def test_clamps_out_of_range(self):
+        self.assertEqual(jys.normalize_refresh_hours(0), 1)
+        self.assertEqual(jys.normalize_refresh_hours(-8), 1)
+        self.assertEqual(jys.normalize_refresh_hours(99999), 720)
+
+    def test_invalid_text_falls_back_to_default(self):
+        self.assertEqual(jys.normalize_refresh_hours("abc"), 24)
+
+    def test_configured_seconds_follows_config(self):
+        with mock.patch.object(jys, "get_config", return_value={"jys_inventory_refresh_hours": 6}):
+            self.assertEqual(jys._configured_refresh_seconds(), 6 * 3600)
+
+    def test_configured_seconds_falls_back_when_key_missing(self):
+        with mock.patch.object(jys, "get_config", return_value={}):
+            self.assertEqual(jys._configured_refresh_seconds(), 24 * 3600)
+
+    def test_inventory_status_reports_refresh_hours(self):
+        conn = mock.MagicMock()
+        conn.execute.return_value.fetchone.return_value = (0,)
+        with mock.patch.object(jys, "get_config", return_value={"jys_inventory_refresh_hours": 3}), \
+                mock.patch.object(jys, "ensure_db"), \
+                mock.patch.object(jys, "open_db", return_value=conn):
+            self.assertEqual(jys.inventory_status()["refresh_hours"], 3)
+
+
+class RefreshIntervalConfigTest(unittest.TestCase):
+    """配置落盘时的归一化要和前端校验一致（1~720，缺省 24）。"""
+
+    def test_normalize_config_clamps_and_fills_default(self):
+        from app.core import normalize_config
+
+        cases = {
+            None: 24,
+            "": 24,
+            0: 1,
+            "6": 6,
+            720: 720,
+            99999: 720,
+            "abc": 24,
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                cfg = normalize_config({"jys_inventory_refresh_hours": raw})
+                self.assertEqual(cfg["jys_inventory_refresh_hours"], expected)
+
+    def test_normalize_config_adds_missing_key(self):
+        from app.core import normalize_config
+
+        self.assertEqual(normalize_config({})["jys_inventory_refresh_hours"], 24)
+
+
 if __name__ == "__main__":
     unittest.main()

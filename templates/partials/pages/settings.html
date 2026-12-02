@@ -501,9 +501,17 @@
                                 <div id="emby-bridge-test-status" class="mt-2 hidden"></div>
                             </div>
                             <div class="block">
+                                <span class="text-xs text-slate-500 inline-flex items-center gap-2">
+                                    库存索引自动刷新间隔（小时）
+                                    <button type="button" class="info-dot" onclick="showHelp('面板每隔这么多小时重新拉一次极影视全库，用于推荐页「已有」判重。填 1–720 的整数，默认 24（每天一次）。每次刷新会把全库拉两遍（条目 + 季），不建议填很小的值；刚存完片想马上看到角标，直接点下面的「立即刷新库存索引」。改完保存后，最多一分钟生效。')">i</button>
+                                </span>
+                                <input id="jys_inventory_refresh_hours" type="number" min="1" max="720" step="1" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" value="24">
+                                <div class="mt-1 text-[11px] text-slate-500">1–720 小时，默认 24（每天一次）</div>
+                            </div>
+                            <div class="block">
                                 <div class="flex flex-col sm:flex-row sm:items-center gap-2">
                                     <button id="jys-inventory-refresh-btn" type="button" onclick="refreshJysInventory()" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-sm font-bold whitespace-nowrap">立即刷新库存索引</button>
-                                    <span class="text-[11px] text-slate-500">首次必须点一次，之后每天自动刷新</span>
+                                    <span class="text-[11px] text-slate-500">首次必须点一次，之后按上面的间隔自动刷新</span>
                                 </div>
                                 <div id="jys-inventory-status" class="mt-2 hidden"></div>
                             </div>

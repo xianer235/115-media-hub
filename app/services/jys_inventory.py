@@ -21,10 +21,16 @@ N+1 请求（实测 7139 季 100% 都能回连）。
 
 import asyncio
 import logging
+import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core import get_config
+from ..core import (
+    JYS_INVENTORY_REFRESH_HOURS_DEFAULT,
+    JYS_INVENTORY_REFRESH_HOURS_MAX,
+    JYS_INVENTORY_REFRESH_HOURS_MIN,
+    get_config,
+)
 from ..db import ensure_db, open_db
 from .emby_bridge import (
     _aggregate_items,
@@ -36,8 +42,17 @@ from .emby_bridge import (
 
 logger = logging.getLogger("jys_inventory")
 
-# 后台刷新间隔（秒）：每天一次，覆盖「用户手动存了片却不想等第二天」用设置页手动刷新。
-REFRESH_INTERVAL_SECONDS = 24 * 60 * 60
+# 后台自动刷新间隔由设置页配置（config: jys_inventory_refresh_hours），默认每天一次。
+# 想「刚存完片就想看到角标」用手动刷新，不必把间隔调得很短——每次刷新要把全库拉两遍
+# （条目 + 季），间隔太密会给极影视和反代增加无谓压力。
+
+# 调度器每秒只看一次时间，不睡满整个间隔：这样在设置页改完间隔，最多一分钟就生效，
+# 不用重启容器，也不会因为「上次睡的是 24 小时」把新间隔拖一天。
+_WATCHER_TICK_SECONDS = 60
+
+# 上次发起刷新的时间点（time.monotonic）。手动刷新也会写这里，避免刚手动拉完整库
+# 又被定时器立刻拉一遍。
+_last_refresh_attempt = 0.0
 
 # 明确不参与判重的条目类型（聚合节点，不是单体）。
 _SKIP_ITEM_TYPES = {"BoxSet", "Folder", "CollectionFolder", "Playlist", "MusicArtist", "MusicAlbum", "Audio", "Person"}
@@ -56,6 +71,23 @@ _refresh_state: Dict[str, Any] = {
     "last_indexed": 0,
     "last_season_indexed": 0,
 }
+
+
+def normalize_refresh_hours(value: Any) -> int:
+    """把设置页填的刷新间隔规整成 1~720 的整数小时，非法值回落到 24。"""
+    try:
+        hours = int(float(value))
+    except (TypeError, ValueError):
+        hours = JYS_INVENTORY_REFRESH_HOURS_DEFAULT
+    return max(JYS_INVENTORY_REFRESH_HOURS_MIN, min(JYS_INVENTORY_REFRESH_HOURS_MAX, hours))
+
+
+def _configured_refresh_seconds() -> int:
+    cfg = get_config()
+    hours = normalize_refresh_hours(
+        (cfg or {}).get("jys_inventory_refresh_hours", JYS_INVENTORY_REFRESH_HOURS_DEFAULT)
+    )
+    return hours * 60 * 60
 
 
 def _extract_inventory_rows(items: List[Any]) -> List[Dict[str, Any]]:
@@ -204,6 +236,8 @@ def _explain_refresh_error(exc: BaseException) -> str:
 
 def refresh_jys_inventory(settings: Dict[str, Any] = None) -> Dict[str, Any]:
     """拉一次极影视全库并重建本地索引。同步函数（调用方自行决定放不放线程）。"""
+    global _last_refresh_attempt
+    _last_refresh_attempt = time.monotonic()
     s = settings if settings is not None else _bridge_settings()
     if not (s.get("enabled") and s.get("upstream") and s.get("username") and s.get("password")):
         _refresh_state["running"] = False
@@ -336,6 +370,9 @@ def refresh_jys_inventory(settings: Dict[str, Any] = None) -> Dict[str, Any]:
 def inventory_status() -> Dict[str, Any]:
     """返回刷新状态与当前索引条数（条目数 + 季数）。"""
     result = dict(_refresh_state)
+    result["refresh_hours"] = normalize_refresh_hours(
+        (get_config() or {}).get("jys_inventory_refresh_hours", JYS_INVENTORY_REFRESH_HOURS_DEFAULT)
+    )
     result["indexed_count"] = 0
     result["season_count"] = 0
     try:
@@ -403,14 +440,17 @@ def query_inventory(items: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
 
 
 async def jys_inventory_watcher() -> None:
-    """后台定时刷新（每天一次）。"""
-    await asyncio.sleep(60)
+    """后台定时刷新：间隔随设置页的「自动刷新间隔」变化，改完最多一分钟生效。"""
+    await asyncio.sleep(_WATCHER_TICK_SECONDS)
     while True:
         try:
-            # refresh_jys_inventory 内部是同步 urllib 请求（单页读超时 120s、失败还重试）
-            # 加同步 SQLite 写入，直接在这里调用会把 uvicorn 主事件循环按住不放——
-            # 真机表现就是「容器起来一分多钟后整个面板一直转圈」，必须丢进线程。
-            await asyncio.to_thread(refresh_jys_inventory)
+            interval = _configured_refresh_seconds()
+            # _last_refresh_attempt 为 0 表示进程起来后还没拉过，先拉一次再按间隔等。
+            if _last_refresh_attempt <= 0 or time.monotonic() - _last_refresh_attempt >= interval:
+                # refresh_jys_inventory 内部是同步 urllib 请求（单页读超时 120s、失败还重试）
+                # 加同步 SQLite 写入，直接在这里调用会把 uvicorn 主事件循环按住不放——
+                # 真机表现就是「容器起来一分多钟后整个面板一直转圈」，必须丢进线程。
+                await asyncio.to_thread(refresh_jys_inventory)
         except Exception as exc:  # noqa: BLE001 - 定时任务不能把循环打死
             logger.warning("jys_inventory 定时刷新失败：%s", exc)
-        await asyncio.sleep(REFRESH_INTERVAL_SECONDS)
+        await asyncio.sleep(_WATCHER_TICK_SECONDS)

@@ -186,6 +186,14 @@ class SettingsPlaybackSplitTest(unittest.TestCase):
         self.assertIn('uniqueid type="tmdb"', self.script)
         self.assertIn("立即刷新库存索引", self.script)
 
+    def test_jys_inventory_refresh_interval_is_configurable(self):
+        """极影视库存刷新不能写死每天一次：设置页要有 1~720 小时的数字输入框。"""
+        self.assertIn('id="jys_inventory_refresh_hours"', self.template)
+        self.assertIn('id="jys_inventory_refresh_hours" type="number" min="1" max="720"', self.template)
+        module = SETTINGS_MODULE_PATH.read_text(encoding="utf-8")
+        self.assertIn("'jys_inventory_refresh_hours'", module)
+        self.assertIn("cfg.jys_inventory_refresh_hours = Math.min(720, Math.max(1", module)
+
     def test_section_summaries_cover_new_keys(self):
         self.assertIn("case 'strm'", self.module)
         self.assertIn("case 'seerr'", self.module)
