@@ -7,7 +7,9 @@
 设计约束：
 - 写入失败绝不能中断订阅主流程，调用方一律包 try/except。
 - 文本日志（`/app/logs/subscription.log`）保持原样，只作为兜底。
-- 保留期默认 30 天，过期记录随运行收尾时顺带清理。
+- 保留策略存在配置 `subscription_run_retention`（长期保留 / 保留最近 N 天），
+  由启动时的订阅调度器每天按策略清理一次；不在每次运行收尾时清理，
+  否则「长期保留」会在跑完一次任务后被悄悄删掉。
 """
 
 import os
@@ -21,8 +23,9 @@ from ..db import db_connection, now_text, safe_json_dumps, safe_json_loads, sqli
 SUBSCRIPTION_RUN_RETENTION_DAYS = max(1, min(365, int(os.environ.get("SUBSCRIPTION_RUN_RETENTION_DAYS", "30") or "30")))
 # 运行中超过这个时长还没有收尾记录，就按「异常中断」处理（进程被杀、容器重启）。
 SUBSCRIPTION_RUN_STALE_HOURS = max(1, int(os.environ.get("SUBSCRIPTION_RUN_STALE_HOURS", "3") or "3"))
-SUBSCRIPTION_RUN_PAGE_LIMIT = max(5, min(100, int(os.environ.get("SUBSCRIPTION_RUN_PAGE_LIMIT", "20") or "20")))
+SUBSCRIPTION_RUN_PAGE_LIMIT = max(1, min(100, int(os.environ.get("SUBSCRIPTION_RUN_PAGE_LIMIT", "5") or "5")))
 SUBSCRIPTION_RUN_EVENT_LIMIT = max(50, min(2000, int(os.environ.get("SUBSCRIPTION_RUN_EVENT_LIMIT", "800") or "800")))
+DEFAULT_RUN_RETENTION: Dict[str, Any] = {"mode": "days", "days": SUBSCRIPTION_RUN_RETENTION_DAYS}
 
 STAGE_ORDER: Tuple[Tuple[str, str], ...] = (
     ("prepare", "准备"),
@@ -271,7 +274,6 @@ def finish_run(
             ),
         )
         conn.commit()
-    cleanup_old_runs()
 
 
 def sweep_stale_runs() -> int:
@@ -322,24 +324,99 @@ def backfill_hit_states(limit: int = 200) -> int:
         return len(rows)
 
 
-def cleanup_old_runs(days: Optional[int] = None) -> int:
-    keep_days = SUBSCRIPTION_RUN_RETENTION_DAYS if days is None else max(1, int(days))
-    cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
+def normalize_retention(value: Any, *, default_mode: str = "days") -> Dict[str, Any]:
+    """把配置里的保留策略归一成 `{"mode": "longterm"|"days", "days": N}`。
+
+    缺省（配置还没写过 / 老库）沿用旧行为：保留最近 N 天。
+    """
+    item = value if isinstance(value, dict) else {}
+    mode = _text(item.get("mode")).lower()
+    if mode not in {"days", "longterm"}:
+        mode = "longterm" if default_mode == "longterm" else "days"
+    try:
+        days = max(1, min(3650, int(item.get("days", SUBSCRIPTION_RUN_RETENTION_DAYS) or SUBSCRIPTION_RUN_RETENTION_DAYS)))
+    except (TypeError, ValueError):
+        days = SUBSCRIPTION_RUN_RETENTION_DAYS
+    return {"mode": "days" if mode == "days" else "longterm", "days": days}
+
+
+def retention_policy() -> Dict[str, Any]:
+    """读当前保留策略。配置不可用（测试 / 首次启动）时回落到环境变量默认值。"""
+    try:
+        from ..core import get_config
+
+        cfg = get_config()
+    except Exception:
+        return dict(DEFAULT_RUN_RETENTION)
+    if not isinstance(cfg, dict):
+        return dict(DEFAULT_RUN_RETENTION)
+    return normalize_retention(cfg.get("subscription_run_retention"))
+
+
+def _delete_run_ids(run_ids: List[str], *, preview: bool) -> Dict[str, Any]:
+    if preview or not run_ids:
+        return {"count": len(run_ids), "deleted": 0}
+    placeholders = ",".join("?" for _ in run_ids)
     with db_connection() as conn:
-        stale_ids = [
-            str(row[0])
+        conn.execute(f"DELETE FROM subscription_run_events WHERE run_id IN ({placeholders})", tuple(run_ids))
+        conn.execute(f"DELETE FROM subscription_runs WHERE id IN ({placeholders})", tuple(run_ids))
+        conn.commit()
+    return {"count": len(run_ids), "deleted": len(run_ids)}
+
+
+def cleanup_runs(
+    *,
+    scope: str,
+    days: int = 0,
+    preview: bool = False,
+    task_name: str = "",
+) -> Dict[str, Any]:
+    """按范围清理已结束的运行记录。
+
+    - `expired`：保留最近 `days` 天，更早的已结束记录删除（按保留策略自动执行）。
+    - `all_finished`：删掉全部已结束记录（需用户二次确认）。
+    运行中的记录一律保留：事件流还在写，删了会留下孤儿事件。
+    """
+    normalized_scope = _text(scope).lower()
+    if normalized_scope not in {"expired", "all_finished"}:
+        raise ValueError("不支持的运行记录清理范围")
+    retention_days = max(0, int(days or 0))
+    if normalized_scope == "expired" and retention_days < 1:
+        raise ValueError("清理过期记录时必须指定保留天数")
+    clauses = ["status <> 'running'"]
+    values: List[Any] = []
+    normalized_task = _text(task_name)
+    if normalized_task:
+        clauses.append("task_name = ?")
+        values.append(normalized_task)
+    if normalized_scope == "expired":
+        cutoff = (datetime.now() - timedelta(days=retention_days)).isoformat(timespec="seconds")
+        # 用 started_at 判断过期：异常中断的记录会在扫描时才补 finished_at（= 当前时间），
+        # 按 finished_at 判断会让一条 40 天前的老记录永远清不掉。
+        clauses.append("started_at <> '' AND started_at < ?")
+        values.append(cutoff)
+    sweep_stale_runs()
+    with db_connection() as conn:
+        run_ids = [
+            str(row[0] or "")
             for row in conn.execute(
-                "SELECT id FROM subscription_runs WHERE started_at <> '' AND started_at < ?",
-                (cutoff,),
+                f"SELECT id FROM subscription_runs WHERE {' AND '.join(clauses)}",
+                tuple(values),
             ).fetchall()
         ]
-        if not stale_ids:
+    return _delete_run_ids(run_ids, preview=preview)
+
+
+def cleanup_old_runs(days: Optional[int] = None) -> int:
+    """兼容旧调用：不传天数时按当前保留策略执行（长期保留则什么也不做）。"""
+    if days is None:
+        policy = retention_policy()
+        if policy.get("mode") != "days":
             return 0
-        placeholders = ",".join("?" for _ in stale_ids)
-        conn.execute(f"DELETE FROM subscription_run_events WHERE run_id IN ({placeholders})", tuple(stale_ids))
-        conn.execute(f"DELETE FROM subscription_runs WHERE id IN ({placeholders})", tuple(stale_ids))
-        conn.commit()
-        return len(stale_ids)
+        keep_days = int(policy.get("days", SUBSCRIPTION_RUN_RETENTION_DAYS) or SUBSCRIPTION_RUN_RETENTION_DAYS)
+    else:
+        keep_days = max(1, int(days))
+    return int(cleanup_runs(scope="expired", days=keep_days).get("deleted", 0))
 
 
 def _build_filters(
@@ -396,6 +473,7 @@ def list_runs(
     keyword: str = "",
     cursor: str = "",
     limit: int = SUBSCRIPTION_RUN_PAGE_LIMIT,
+    retention: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """按开始时间倒序列出运行，keyset 分页（新记录插入不会导致翻页错行）。"""
     sweep_stale_runs()
@@ -475,6 +553,7 @@ def list_runs(
             last = runs[-1]
             next_cursor = f"{last.get('started_at', '')}|{last.get('id', '')}"
 
+    policy = normalize_retention(retention) if retention is not None else dict(DEFAULT_RUN_RETENTION)
     return {
         "ok": True,
         "runs": runs,
@@ -488,7 +567,8 @@ def list_runs(
             "attention": int((stats_row["attention"] if stats_row else 0) or 0),
             "running": int((stats_row["running"] if stats_row else 0) or 0),
         },
-        "retention_days": SUBSCRIPTION_RUN_RETENTION_DAYS,
+        "retention": policy,
+        "retention_days": int(policy.get("days", SUBSCRIPTION_RUN_RETENTION_DAYS) or SUBSCRIPTION_RUN_RETENTION_DAYS),
     }
 
 

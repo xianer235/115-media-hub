@@ -8,17 +8,20 @@
  * showAppConfirm，以及 window.MediaHubApi。
  */
 (function () {
-    const PAGE_LIMIT = 20;
+    // 与文件夹监控保持一致：每页 5 条，翻页走「页码 + 游标栈」，不用 OFFSET——
+    // 新记录插入时 OFFSET 会让相邻两页重复或漏行。
+    const PAGE_LIMIT = 5;
     const REFRESH_THROTTLE_MS = 5000;
     const AUTO_REFRESH_MS = 15000;
 
     const state = {
         runs: [],
-        cursor: '',
+        page: 1,
+        cursors: [''],
         hasMore: false,
         total: 0,
         stats: {},
-        retentionDays: 30,
+        retention: { mode: 'days', days: 30 },
         loading: false,
         loaded: false,
         detailRunId: '',
@@ -156,7 +159,11 @@
         if (state.stats.miss) parts.push(`未命中 ${state.stats.miss}`);
         if (state.stats.attention) parts.push(`需处理 ${state.stats.attention}`);
         if (state.stats.running) parts.push(`运行中 ${state.stats.running}`);
-        parts.push(`保留 ${state.retentionDays} 天`);
+        parts.push(
+            String(state.retention?.mode || '') === 'longterm'
+                ? '长期保留'
+                : `保留 ${Number(state.retention?.days || 0) || 30} 天`
+        );
         summary.innerText = parts.join(' · ');
     }
 
@@ -199,27 +206,29 @@
         } else {
             box.innerHTML = state.runs.map(renderRunRow).join('');
         }
-        const more = el('subscription-run-more');
-        const moreInfo = el('subscription-run-pagination-info');
-        const moreBtn = el('subscription-run-more-btn');
-        if (more) more.classList.toggle('hidden', !state.runs.length);
-        if (moreInfo) {
-            if (!state.runs.length) {
-                moreInfo.innerText = '';
-            } else if (state.hasMore) {
-                moreInfo.innerText = `已显示 ${state.runs.length} / ${state.total || state.runs.length} 条`;
-            } else {
-                moreInfo.innerText = `已显示全部 ${state.runs.length} 条`;
-            }
-        }
-        if (moreBtn) {
-            moreBtn.classList.toggle('hidden', !state.hasMore);
-            moreBtn.disabled = state.loading;
-            moreBtn.innerText = state.loading ? '加载中…' : '加载更多';
-        }
+        renderPagination();
         renderSummary();
         syncFilterResetButton();
         syncTaskFilterOptions();
+    }
+
+    /** 顶栏与底部两处分页同步：页码取当前页，按钮可用态按前后是否有内容。 */
+    function renderPagination() {
+        const hasRuns = state.runs.length > 0;
+        const previous = [el('subscription-run-prev'), el('subscription-run-prev-bottom')];
+        const next = [el('subscription-run-next'), el('subscription-run-next-bottom')];
+        const labels = [el('subscription-run-page-label'), el('subscription-run-page-label-bottom')];
+        labels.forEach((node) => {
+            if (node) node.innerText = `第 ${state.page} 页`;
+        });
+        previous.forEach((node) => {
+            if (node) node.disabled = state.loading || state.page <= 1;
+        });
+        next.forEach((node) => {
+            if (node) node.disabled = state.loading || !state.hasMore;
+        });
+        const bottom = el('subscription-run-pagination-bottom');
+        if (bottom) bottom.classList.toggle('hidden', !hasRuns);
     }
 
     function syncTaskFilterOptions() {
@@ -259,14 +268,13 @@
         }
     }
 
-    async function fetchRuns({ reset = false } = {}) {
+    async function fetchRuns({ reset = false, page = null } = {}) {
         if (state.loading) return;
-        if (!reset && !state.hasMore && state.loaded) return;
+        const targetPage = reset ? 1 : Number(page || state.page + 1);
+        if (targetPage < 1) return;
+        if (!reset && targetPage > state.page && !state.hasMore) return;
+        const cursor = reset ? '' : String(state.cursors[targetPage - 1] || '');
         state.loading = true;
-        if (reset) {
-            state.cursor = '';
-            state.hasMore = false;
-        }
         renderList();
         const filters = currentFilters();
         const params = new URLSearchParams();
@@ -275,22 +283,26 @@
         if (filters.keyword) params.set('q', filters.keyword);
         const since = buildSince(filters.range);
         if (since) params.set('since', since);
-        if (!reset && state.cursor) params.set('cursor', state.cursor);
+        if (cursor) params.set('cursor', cursor);
         params.set('limit', String(PAGE_LIMIT));
         try {
             const data = await window.MediaHubApi.getJson(`/subscription/runs?${params.toString()}`);
             const incoming = Array.isArray(data?.runs) ? data.runs : [];
-            state.runs = reset ? incoming : state.runs.concat(incoming);
-            state.cursor = String(data?.next_cursor || '');
+            if (reset) state.cursors = [''];
+            state.runs = incoming;
+            state.page = targetPage;
+            state.cursors[targetPage] = String(data?.next_cursor || '');
             state.hasMore = !!data?.has_more;
             state.total = Number(data?.total || 0) || 0;
             state.stats = data?.stats || {};
-            state.retentionDays = Number(data?.retention_days || 30) || 30;
+            state.retention = normalizeRetention(data?.retention, data?.retention_days);
             state.loaded = true;
         } catch (error) {
             if (reset) {
                 state.runs = [];
                 state.hasMore = false;
+                state.page = 1;
+                state.cursors = [''];
             }
             window.showToast?.('读取运行记录失败，请稍后重试', { tone: 'warn', placement: 'top-center' });
         } finally {
@@ -300,12 +312,22 @@
         }
     }
 
+    function normalizeRetention(retention, fallbackDays) {
+        const item = retention && typeof retention === 'object' ? retention : {};
+        const mode = String(item.mode || '').toLowerCase() === 'longterm' ? 'longterm' : 'days';
+        const days = Math.max(1, Math.min(3650, Number(item.days || fallbackDays || 30) || 30));
+        return { mode, days };
+    }
+
     function refreshSubscriptionRuns({ reset = true } = {}) {
         return fetchRuns({ reset });
     }
 
-    function loadMoreSubscriptionRuns() {
-        return fetchRuns({ reset: false });
+    function loadSubscriptionRunPage(direction) {
+        const nextPage = state.page + (Number(direction) < 0 ? -1 : 1);
+        if (state.loading || nextPage < 1) return undefined;
+        if (Number(direction) > 0 && !state.hasMore) return undefined;
+        return fetchRuns({ page: nextPage });
     }
 
     function applySubscriptionRunFilters() {
@@ -325,8 +347,8 @@
     function scheduleSubscriptionRunsRefresh() {
         const now = Date.now();
         if (now - state.lastRefreshAt < REFRESH_THROTTLE_MS) return;
-        // 有详情弹窗时不动列表，避免把用户正在看的位置刷掉。
-        if (state.detailRunId) return;
+        // 有详情弹窗时不动列表，避免把用户正在看的位置刷掉；翻到第 2 页以后也不自动回到第 1 页。
+        if (state.detailRunId || state.page > 1) return;
         void fetchRuns({ reset: true });
     }
 
@@ -340,6 +362,7 @@
         state.autoTimer = window.setInterval(() => {
             if (document.hidden || !pageVisible()) return;
             if (state.detailRunId || state.loading) return;
+            if (state.page > 1) return;
             if (Date.now() - state.lastRefreshAt < REFRESH_THROTTLE_MS) return;
             void fetchRuns({ reset: true });
         }, AUTO_REFRESH_MS);
@@ -576,6 +599,119 @@
         }
     }
 
+    /* ---------- 记录管理：保留策略 + 手动清理 ---------- */
+
+    function setRetentionResult(text, isError = false) {
+        const node = el('subscription-run-retention-result');
+        if (!node) return;
+        node.innerText = text || '';
+        node.classList.toggle('is-error', !!isError);
+    }
+
+    function retentionDaysFromInput() {
+        const raw = Number(el('subscription-run-retention-days-input')?.value || 0);
+        return Math.max(1, Math.min(3650, raw || Number(state.retention?.days || 0) || 30));
+    }
+
+    function syncSubscriptionRunRetentionUI() {
+        const useDays = !!el('subscription-run-retention-days')?.checked;
+        el('subscription-run-retention-days-wrap')?.classList.toggle('is-disabled', !useDays);
+        const input = el('subscription-run-retention-days-input');
+        if (input) input.disabled = !useDays;
+    }
+
+    function openSubscriptionRunRetention() {
+        const policy = normalizeRetention(state.retention);
+        const longterm = el('subscription-run-retention-longterm');
+        const daysRadio = el('subscription-run-retention-days');
+        const input = el('subscription-run-retention-days-input');
+        if (longterm) longterm.checked = policy.mode === 'longterm';
+        if (daysRadio) daysRadio.checked = policy.mode !== 'longterm';
+        if (input) input.value = String(policy.days);
+        setRetentionResult('');
+        syncSubscriptionRunRetentionUI();
+        window.showLockedModal('subscription-run-retention-modal');
+    }
+
+    function closeSubscriptionRunRetention() {
+        window.hideLockedModal('subscription-run-retention-modal');
+    }
+
+    async function saveSubscriptionRunRetention() {
+        const mode = el('subscription-run-retention-longterm')?.checked ? 'longterm' : 'days';
+        const days = retentionDaysFromInput();
+        try {
+            const data = await window.MediaHubApi.postJson('/subscription/runs/retention', { mode, days });
+            state.retention = normalizeRetention(data?.retention, days);
+            renderSummary();
+            setRetentionResult(
+                state.retention.mode === 'longterm'
+                    ? '已保存：长期保留，系统不再自动清理。'
+                    : `已保存：保留最近 ${state.retention.days} 天的已结束记录。`
+            );
+            window.showToast?.('保留策略已保存', { tone: 'success', placement: 'top-center' });
+        } catch (error) {
+            setRetentionResult('保存失败，请稍后重试。', true);
+        }
+    }
+
+    async function previewSubscriptionRunCleanup() {
+        const days = retentionDaysFromInput();
+        try {
+            const data = await window.MediaHubApi.postJson('/subscription/runs/cleanup', {
+                scope: 'expired',
+                days,
+                preview: true,
+            });
+            const count = Number(data?.count || 0);
+            setRetentionResult(
+                count
+                    ? `按保留 ${days} 天计算，有 ${count} 条已结束记录会被清理。`
+                    : `按保留 ${days} 天计算，没有过期记录。`
+            );
+        } catch (error) {
+            setRetentionResult('预览失败，请稍后重试。', true);
+        }
+    }
+
+    async function runSubscriptionRunCleanup() {
+        const days = retentionDaysFromInput();
+        const confirmed = await window.showAppConfirm(
+            `将删除 ${days} 天前的已结束运行记录（运行中的会保留），订阅任务和媒体文件不受影响。是否继续？`,
+            { title: '清理过期记录', confirmText: '清理', tone: 'warn' }
+        );
+        if (!confirmed) return;
+        try {
+            const data = await window.MediaHubApi.postJson('/subscription/runs/cleanup', { scope: 'expired', days });
+            const deleted = Number(data?.deleted || 0);
+            setRetentionResult(deleted ? `已清理 ${deleted} 条过期记录。` : `没有 ${days} 天前的过期记录。`);
+            window.showToast?.(deleted ? `已清理 ${deleted} 条运行记录` : '没有过期记录', {
+                tone: 'success',
+                placement: 'top-center',
+            });
+            if (deleted) await fetchRuns({ reset: true });
+        } catch (error) {
+            setRetentionResult('清理失败，请稍后重试。', true);
+        }
+    }
+
+    async function runSubscriptionRunCleanupAll() {
+        const confirmed = await window.showAppConfirm(
+            '将删除全部已结束的运行记录（运行中的会保留），订阅任务和媒体文件不受影响。是否继续？',
+            { title: '清除全部已结束记录', confirmText: '全部清除', tone: 'warn' }
+        );
+        if (!confirmed) return;
+        try {
+            const data = await window.MediaHubApi.postJson('/subscription/runs/cleanup', { scope: 'all_finished' });
+            const deleted = Number(data?.deleted || 0);
+            setRetentionResult(deleted ? `已清除 ${deleted} 条已结束记录。` : '没有可清除的已结束记录。');
+            window.showToast?.(`已清除 ${deleted} 条运行记录`, { tone: 'success', placement: 'top-center' });
+            await fetchRuns({ reset: true });
+        } catch (error) {
+            setRetentionResult('清除失败，请稍后重试。', true);
+        }
+    }
+
     /* ---------- 清空运行记录 ---------- */
 
     /** 删除一条后原地移除，不整表重拉——否则翻到第 3 页删一条会被弹回顶部。 */
@@ -596,7 +732,11 @@
         }
         state.stats = stats;
         renderList();
-        if (!state.runs.length && state.hasMore) void fetchRuns({ reset: true });
+        // 当前页被删空：后面还有就补同一页（游标指向本页起点），否则退回上一页。
+        if (!state.runs.length) {
+            if (state.hasMore) void fetchRuns({ page: state.page });
+            else if (state.page > 1) void fetchRuns({ page: state.page - 1 });
+        }
     }
 
     async function deleteSubscriptionRun() {
@@ -650,7 +790,7 @@
     }
 
     window.refreshSubscriptionRuns = refreshSubscriptionRuns;
-    window.loadMoreSubscriptionRuns = loadMoreSubscriptionRuns;
+    window.loadSubscriptionRunPage = loadSubscriptionRunPage;
     window.applySubscriptionRunFilters = applySubscriptionRunFilters;
     window.resetSubscriptionRunFilters = resetSubscriptionRunFilters;
     window.scheduleSubscriptionRunsRefresh = scheduleSubscriptionRunsRefresh;
@@ -663,5 +803,12 @@
     window.clearSubscriptionLegacyLogs = clearSubscriptionLegacyLogs;
     window.clearSubscriptionRuns = clearSubscriptionRuns;
     window.deleteSubscriptionRun = deleteSubscriptionRun;
+    window.openSubscriptionRunRetention = openSubscriptionRunRetention;
+    window.closeSubscriptionRunRetention = closeSubscriptionRunRetention;
+    window.syncSubscriptionRunRetentionUI = syncSubscriptionRunRetentionUI;
+    window.saveSubscriptionRunRetention = saveSubscriptionRunRetention;
+    window.previewSubscriptionRunCleanup = previewSubscriptionRunCleanup;
+    window.runSubscriptionRunCleanup = runSubscriptionRunCleanup;
+    window.runSubscriptionRunCleanupAll = runSubscriptionRunCleanupAll;
     window.startSubscriptionRunsModule = startFromPage;
 })();

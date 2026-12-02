@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 from app import db
 from app.services import subscription_runs as runs
@@ -137,9 +138,15 @@ class SubscriptionRunsTest(unittest.TestCase):
         self.assertEqual(page["runs"][0]["status"], "interrupted")
 
     def test_retention_cleanup_removes_old_runs(self):
-        self._finished_run()
+        # 时间都相对「现在」构造：写死日期会让这条用例随日历漂移而失败。
+        now = datetime.now()
+        self._finished_run(
+            started=(now - timedelta(hours=5)).isoformat(timespec="seconds"),
+            finished=(now - timedelta(hours=4)).isoformat(timespec="seconds"),
+        )
         runs.cleanup_old_runs(days=1)
-        old_start = (datetime.now() - timedelta(days=40)).isoformat(timespec="seconds")
+        self.assertEqual(runs.list_runs(limit=10)["total"], 1)
+        old_start = (now - timedelta(days=40)).isoformat(timespec="seconds")
         self._log(
             "━━━━━━━━━━【订阅开始 | 凡人修仙传 | 定时触发】━━━━━━━━━━",
             level="task-divider",
@@ -298,6 +305,117 @@ class SubscriptionRunsTest(unittest.TestCase):
         )
         self.assertEqual(runs.delete_runs(run_id="run-1"), 0)
         self.assertEqual(runs.list_runs(limit=10)["total"], 1)
+
+
+class SubscriptionRunRetentionTest(unittest.TestCase):
+    """保留策略（长期保留 / 最近 N 天）与手动清理。
+
+    清理必须只碰已结束记录：运行中的记录事件流还在写，删了会留下孤儿事件。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="wb_sub_runs_retention_")
+        self.original_db_path = db.DB_PATH
+        self.original_db_ensured = db._DB_ENSURED
+        db.DB_PATH = os.path.join(self.tmp, "data.db")
+        db._DB_ENSURED = False
+
+    def tearDown(self):
+        db.DB_PATH = self.original_db_path
+        db._DB_ENSURED = self.original_db_ensured
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _log(self, text, level="info", event="subscription.log", stage="runtime", at=None, run_id="run-1"):
+        runs.record_log_line(
+            run_id=run_id,
+            text=text,
+            level=level,
+            event=event,
+            stage=stage,
+            reason_code="",
+            title=text,
+            context=CONTEXT,
+            created_at=at or datetime.now().isoformat(timespec="seconds"),
+        )
+
+    def _finished_run_at(self, run_id, started_at, finished_at):
+        self._log(
+            "━━━━━━━━━━【订阅开始 | 凡人修仙传 | 定时触发】━━━━━━━━━━",
+            level="task-divider",
+            event="subscription.run.start",
+            stage="lifecycle",
+            at=started_at,
+            run_id=run_id,
+        )
+        self._log(
+            "━━━━━━━━━━【订阅结束 | 凡人修仙传 | 执行成功】━━━━━━━━━━",
+            level="task-divider",
+            event="subscription.run.finish",
+            stage="lifecycle",
+            at=finished_at,
+            run_id=run_id,
+        )
+
+    def _ago(self, days=0, hours=0):
+        return (datetime.now() - timedelta(days=days, hours=hours)).isoformat(timespec="seconds")
+
+    def test_normalize_retention_defaults_and_clamps(self):
+        self.assertEqual(runs.normalize_retention(None), {"mode": "days", "days": runs.SUBSCRIPTION_RUN_RETENTION_DAYS})
+        self.assertEqual(runs.normalize_retention({"mode": "longterm"})["mode"], "longterm")
+        self.assertEqual(runs.normalize_retention({"mode": "weird", "days": "7"}), {"mode": "days", "days": 7})
+        self.assertEqual(runs.normalize_retention({"mode": "days", "days": 0})["days"], runs.SUBSCRIPTION_RUN_RETENTION_DAYS)
+        self.assertEqual(runs.normalize_retention({"mode": "days", "days": 99999})["days"], 3650)
+        self.assertEqual(runs.normalize_retention({"mode": "longterm"}, default_mode="days")["mode"], "longterm")
+
+    def test_list_runs_reports_retention_and_uses_five_per_page(self):
+        for index in range(7):
+            self._finished_run_at(f"run-{index}", self._ago(hours=index + 1), self._ago(hours=index))
+        page = runs.list_runs()
+        self.assertEqual(len(page["runs"]), 5)
+        self.assertTrue(page["has_more"])
+        self.assertEqual(page["retention"], dict(runs.DEFAULT_RUN_RETENTION))
+        self.assertEqual(page["retention_days"], runs.SUBSCRIPTION_RUN_RETENTION_DAYS)
+
+    def test_expired_cleanup_preview_does_not_delete(self):
+        self._finished_run_at("run-old", self._ago(days=40), self._ago(days=40))
+        self._finished_run_at("run-new", self._ago(hours=2), self._ago(hours=1))
+        preview = runs.cleanup_runs(scope="expired", days=30, preview=True)
+        self.assertEqual(preview, {"count": 1, "deleted": 0})
+        self.assertEqual(runs.list_runs(limit=10)["total"], 2)
+        result = runs.cleanup_runs(scope="expired", days=30)
+        self.assertEqual(result["deleted"], 1)
+        self.assertEqual([item["id"] for item in runs.list_runs(limit=10)["runs"]], ["run-new"])
+
+    def test_expired_cleanup_requires_positive_days(self):
+        with self.assertRaises(ValueError):
+            runs.cleanup_runs(scope="expired", days=0)
+        with self.assertRaises(ValueError):
+            runs.cleanup_runs(scope="unknown")
+
+    def test_all_finished_cleanup_keeps_running(self):
+        self._finished_run_at("run-done", self._ago(hours=2), self._ago(hours=1))
+        self._log(
+            "━━━━━━━━━━【订阅开始 | 凡人修仙传 | 定时触发】━━━━━━━━━━",
+            level="task-divider",
+            event="subscription.run.start",
+            stage="lifecycle",
+            at=self._ago(hours=1),
+            run_id="run-live",
+        )
+        result = runs.cleanup_runs(scope="all_finished")
+        self.assertEqual(result["deleted"], 1)
+        page = runs.list_runs(limit=10)
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["runs"][0]["id"], "run-live")
+
+    def test_cleanup_old_runs_respects_longterm_policy(self):
+        self._finished_run_at("run-old", self._ago(days=40), self._ago(days=40))
+        with mock.patch("app.core.get_config", return_value={"subscription_run_retention": {"mode": "longterm", "days": 30}}):
+            self.assertEqual(runs.cleanup_old_runs(), 0)
+        self.assertEqual(runs.list_runs(limit=10)["total"], 1)
+        with mock.patch("app.core.get_config", return_value={"subscription_run_retention": {"mode": "days", "days": 30}}):
+            self.assertEqual(runs.cleanup_old_runs(), 1)
+        self.assertEqual(runs.list_runs(limit=10)["total"], 0)
 
 
 if __name__ == "__main__":

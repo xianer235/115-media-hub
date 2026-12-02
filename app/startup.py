@@ -22,6 +22,10 @@ from .services.resource import (
 )
 from .services.sign115 import refresh_sign115_status, run_sign115_job
 from .services.subscription import queue_subscription_job
+from .services.subscription_runs import (
+    cleanup_runs as cleanup_subscription_runs,
+    normalize_retention as normalize_subscription_run_retention,
+)
 from .services.scraper import requeue_scraper_jobs_on_startup
 from .services.cross_copy_jobs import (
     requeue_cross_copy_jobs_on_startup,
@@ -261,12 +265,28 @@ async def startup() -> None:
                 schedule_ui_state_push(0)
             await asyncio.sleep(5)
 
+    last_subscription_run_cleanup_day = ""
+
     async def subscription_scheduler() -> None:
+        nonlocal last_subscription_run_cleanup_day
         await asyncio.sleep(5)
         while True:
             now_dt = datetime.now()
             now_ts = now_dt.timestamp()
             cfg = get_config()
+            # 运行记录保留策略：mode=days 时每天清一次过期记录；longterm 什么都不删。
+            retention = normalize_subscription_run_retention(cfg.get("subscription_run_retention"))
+            cleanup_day = now_dt.date().isoformat()
+            if retention.get("mode") == "days" and cleanup_day != last_subscription_run_cleanup_day:
+                try:
+                    await asyncio.to_thread(
+                        cleanup_subscription_runs,
+                        scope="expired",
+                        days=max(1, int(retention.get("days", 30) or 30)),
+                    )
+                except Exception:
+                    logging.exception("Failed to clean expired subscription runs")
+                last_subscription_run_cleanup_day = cleanup_day
             prev_next_runs = dict(subscription_next_run)
             tasks = [normalize_subscription_task(task or {}) for task in cfg.get("subscription_tasks", []) or []]
             active_names = {task.get("name", "") for task in tasks if task.get("name")}

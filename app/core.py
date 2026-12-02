@@ -965,6 +965,7 @@ _SETTINGS_CONFIG_KEY_ORDER_AFTER_AUTH: Tuple[str, ...] = (
     "monitor_tasks",
     "monitor_run_retention",
     "subscription_tasks",
+    "subscription_run_retention",
 )
 
 
@@ -1083,6 +1084,9 @@ def default_config() -> Dict[str, Any]:
         "monitor_tasks": [],
         "monitor_run_retention": {"mode": "longterm", "days": 30},
         "subscription_tasks": [],
+        # 订阅运行记录保留策略：默认沿用旧行为（30 天自动清理）；
+        # mode=longterm 时不再按天清理，只能手动清空。
+        "subscription_run_retention": {"mode": "days", "days": 30},
         "resource_sources": [],
         "resource_quick_links": [],
         "resource_favorite_dirs": {"115": [], "quark": []},
@@ -3354,6 +3358,16 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     except (TypeError, ValueError):
         days = 30
     merged["monitor_run_retention"] = {"mode": "days" if mode == "days" else "longterm", "days": days}
+    # 订阅运行记录保留：缺省按「保留最近 30 天」处理，和旧版本每次运行后清理的效果一致。
+    sub_retention = merged.get("subscription_run_retention")
+    if not isinstance(sub_retention, dict):
+        sub_retention = {}
+    sub_mode = str(sub_retention.get("mode", "days") or "days").strip().lower()
+    try:
+        sub_days = max(1, min(3650, int(sub_retention.get("days", 30) or 30)))
+    except (TypeError, ValueError):
+        sub_days = 30
+    merged["subscription_run_retention"] = {"mode": "longterm" if sub_mode == "longterm" else "days", "days": sub_days}
     if "subscription_tasks" not in merged or not isinstance(merged["subscription_tasks"], list):
         merged["subscription_tasks"] = []
     if "resource_sources" not in merged or not isinstance(merged["resource_sources"], list):

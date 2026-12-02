@@ -13,10 +13,13 @@ from ..services.subscription import (
 )
 from ..services.subscription_runs import (
     SUBSCRIPTION_RUN_PAGE_LIMIT,
+    cleanup_runs,
     delete_runs,
     get_run_detail,
     list_run_events,
     list_runs,
+    normalize_retention,
+    retention_policy,
 )
 
 router = APIRouter()
@@ -184,6 +187,7 @@ async def get_subscription_runs(request: Request) -> Dict[str, Any]:
         keyword=str(query.get("q", "") or "").strip(),
         cursor=str(query.get("cursor", "") or "").strip(),
         limit=parse_int_param(query.get("limit"), SUBSCRIPTION_RUN_PAGE_LIMIT),
+        retention=retention_policy(),
     )
 
 
@@ -243,6 +247,34 @@ async def delete_subscription_runs(request: Request) -> Dict[str, Any]:
         delete_runs, before=before, task_name=task_name, scope=scope, run_id=run_id
     )
     return {"ok": True, "deleted": deleted}
+
+
+@router.post("/subscription/runs/retention")
+async def save_subscription_run_retention(request: Request) -> Dict[str, Any]:
+    """保存运行记录保留策略（长期保留 / 保留最近 N 天）。"""
+    data = await request.json()
+    policy = normalize_retention(data)
+    cfg = get_config()
+    cfg["subscription_run_retention"] = policy
+    save_config(cfg)
+    return {"ok": True, "retention": policy}
+
+
+@router.post("/subscription/runs/cleanup")
+async def cleanup_subscription_runs(request: Request) -> Dict[str, Any]:
+    """手动清理：预览 / 删除过期记录 / 清除全部已结束记录。"""
+    data = await request.json()
+    try:
+        result = await asyncio.to_thread(
+            cleanup_runs,
+            scope=str(data.get("scope", "expired") or "expired"),
+            days=parse_int_param(data.get("days"), 0),
+            preview=bool(data.get("preview", False)),
+            task_name=str(data.get("task_name", "") or "").strip(),
+        )
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": str(exc)})
+    return {"ok": True, **result}
 
 
 @router.post("/subscription/save")
