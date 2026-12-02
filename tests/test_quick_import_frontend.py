@@ -369,6 +369,37 @@ class MonitorMobileLayoutTest(unittest.TestCase):
         self.assertIn("document.body.classList.contains('body-scroll-lock')", script)
 
 
+class MonitorTaskCardAlignmentTest(unittest.TestCase):
+    """卡片右侧按钮要跟标题块垂直居中；展开的详情不算进对齐高度。"""
+
+    @staticmethod
+    def _card_template() -> str:
+        script = INDEX_SCRIPT_PATH.read_text(encoding="utf-8")
+        start = script.index("function renderMonitorTasks")
+        end = script.index("const inboxTasks = tasks.filter", start)
+        return script[start:end]
+
+    def test_card_head_row_centers_actions_on_desktop(self):
+        card = self._card_template()
+        # 标题块与操作栏是同一个头行 div；详情渲染在这个 div 之外。
+        self.assertIn('class="monitor-task-head-row flex flex-col lg:flex-row lg:justify-between gap-3"', card)
+        self.assertNotIn("lg:items-start", card)
+
+        css = (ROOT / "static/css/index.css").read_text(encoding="utf-8")
+        rule = "#page-monitor .monitor-task-head-row { align-items: center; }"
+        rule_at = css.index(rule)
+        # 只在桌面行布局里居中：窄屏是纵向排列，居中会把两块内容横向挤到中间。
+        media_at = css.rfind("@media (min-width: 1024px)", 0, rule_at)
+        self.assertGreaterEqual(media_at, 0)
+        self.assertNotIn("@media", css[media_at + len("@media"):rule_at])
+
+    def test_detail_block_stays_outside_the_head_row(self):
+        card = self._card_template()
+        head_at = card.index("monitor-task-head-row")
+        detail_at = card.index("${introExpanded ?")
+        self.assertLess(head_at, detail_at)
+
+
 class InboxTaskBackendWiringTest(unittest.TestCase):
     def test_routes_expose_inbox_task_endpoints(self):
         source = SCRAPER_ROUTES_PATH.read_text(encoding="utf-8")

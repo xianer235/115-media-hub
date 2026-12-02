@@ -5714,7 +5714,7 @@
                 });
                 return `
                     <div class="rounded-2xl border border-slate-700 bg-slate-900/60 p-3 sm:p-4">
-                        <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+                        <div class="monitor-task-head-row flex flex-col lg:flex-row lg:justify-between gap-3">
                             <div class="min-w-0 flex-1 flex items-center justify-between gap-3">
                                 <button
                                     type="button"

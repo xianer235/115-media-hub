@@ -10439,6 +10439,10 @@
                 justify-content: flex-end;
                 width: auto;
             }
+            /* 卡片头一行：左侧标题块（标题 + 最近接收/整理那行）比按钮高，
+               按钮要跟它垂直居中，而不是贴着顶边。展开的详情渲染在这一行之外，
+               所以展开/收起不会把右侧按钮往下拽。 */
+            #page-monitor .monitor-task-head-row { align-items: center; }
         }
         #page-monitor .monitor-task-icon-btn,
         #page-monitor .monitor-intro-toggle-btn {
