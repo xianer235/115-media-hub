@@ -192,13 +192,34 @@ def _parse_media_browser_header(value: str) -> Dict[str, str]:
 
 
 def _build_emby_authorization(fields: Dict[str, str]) -> str:
-    """把 KV 拼回 ``MediaBrowser Client=..., Device=..., ...``。"""
-    parts = ["MediaBrowser"]
+    """把 KV 拼回 ``MediaBrowser Client=..., Device=..., ...``。
+
+    **``MediaBrowser`` 后面只能跟一个空格，不能跟逗号**：标准格式是
+    ``MediaBrowser Client="x", Device="y"``。历史实现用 ``, `` 把 MediaBrowser 也
+    当元素拼，生成 ``MediaBrowser, Client="x"``——极影视宽容，照收；Jellyfin 12
+    严格解析，直接 400 ``Error processing request``（2026-12-07 实测）。
+    """
+    pairs = []
     for key in ("Client", "Device", "DeviceId", "Version"):
         value = fields.get(key, "")
         if value:
-            parts.append(f'{key}="{value}"')
-    return ", ".join(parts)
+            pairs.append(f'{key}="{value}"')
+    if not pairs:
+        return "MediaBrowser"
+    return "MediaBrowser " + ", ".join(pairs)
+
+
+def _build_authorization_header(fields: Dict[str, str], token: str = "") -> str:
+    """拼 ``Authorization: MediaBrowser ..., Token="..."``。
+
+    **必须同时发这个头和 X-Emby-* 两件套**：极影视只认 ``X-Emby-Authorization`` /
+    ``X-Emby-Token``，而 Jellyfin 12（2026 年起）反过来只认标准 ``Authorization``，
+    发 X-Emby-* 直接 400 / 401。两个头一起发，两边各自挑自己认识的那个。
+    """
+    value = _build_emby_authorization(fields)
+    if token:
+        value = value + f', Token="{token}"'
+    return value
 
 
 def _mask(value: str) -> str:
@@ -285,9 +306,9 @@ def test_connection(upstream: str, username: str, password: str) -> Dict[str, An
         return payload
 
     if not base:
-        return done(False, "请先填写极影视地址，例如 http://192.168.0.2:8021")
+        return done(False, "请先填写影视库地址，例如极影视 http://192.168.0.2:8021 或 Jellyfin http://192.168.0.2:8096")
     if not user:
-        return done(False, "请先填写媒体库账号（极影视里的媒体库账号，不是极空间登录号）")
+        return done(False, "请先填写媒体库账号（Emby / Jellyfin 用登录号；极影视用影视账号，不是极空间登录号）")
     if not pwd:
         return done(False, "请先填写媒体库密码")
 
@@ -295,21 +316,21 @@ def test_connection(upstream: str, username: str, password: str) -> Dict[str, An
         info = _do_login(base, user, pwd)
     except urllib.error.HTTPError as exc:
         if int(exc.code or 0) in (401, 403):
-            return done(False, "登录被拒绝：媒体库账号或密码不对。这里要填极影视的媒体库账号，不是极空间登录号")
-        return done(False, f"极影视返回 HTTP {exc.code}，地址可能不对")
+            return done(False, "登录被拒绝：媒体库账号或密码不对（极影视要填影视账号，不是极空间登录号）")
+        return done(False, f"影视库返回 HTTP {exc.code}，地址可能不对")
     except urllib.error.URLError as exc:
         if looks_like_tls_error(exc):
             return done(False, f"TLS 连接被中断：{getattr(exc, 'reason', exc)}。若是公网 HTTPS 域名，检查该域名在面板所在网络是否可访问（IPv6 / NAT 回环），或改用局域网地址")
-        return done(False, f"连不上极影视地址：{getattr(exc, 'reason', exc)}")
+        return done(False, f"连不上影视库地址：{getattr(exc, 'reason', exc)}")
     except Exception as exc:  # noqa: BLE001 - 设置页只关心「能不能用」
         if looks_like_tls_error(exc):
             return done(False, f"TLS 连接被中断：{exc}。若是公网 HTTPS 域名，检查该域名在面板所在网络是否可访问（IPv6 / NAT 回环），或改用局域网地址")
-        return done(False, f"登录极影视失败：{exc}")
+        return done(False, f"登录影视库失败：{exc}")
 
     token = str(info.get("token", "") or "")
     uid = str(info.get("uid", "") or "")
     if not uid:
-        return done(False, "登录成功但极影视没返回用户 ID，无法继续读媒体库")
+        return done(False, "登录成功但影视库没返回用户 ID，无法继续读媒体库")
     status, _, payload = _forward_json(
         base,
         "GET",
@@ -327,10 +348,10 @@ def test_connection(upstream: str, username: str, password: str) -> Dict[str, An
         if isinstance(item, dict) and str(item.get("Name", "") or "").strip()
     ]
     if not names:
-        return done(False, "已登录，但极影视没有返回任何媒体库（检查该账号有没有媒体库查看权限）", server_id=str(info.get("server_id", "") or ""))
+        return done(False, "已登录，但影视库没有返回任何媒体库（检查该账号有没有媒体库查看权限）", server_id=str(info.get("server_id", "") or ""))
     return done(
         True,
-        f"已连上极影视，读到 {len(names)} 个媒体库",
+        f"已连上影视库，读到 {len(names)} 个媒体库",
         library_count=len(names),
         libraries=names,
         server_id=str(info.get("server_id", "") or ""),
@@ -347,11 +368,12 @@ def _do_login(upstream: str, username: str, password: str) -> Dict[str, str]:
     """调极影视 AuthenticateByName 换 token，返回 {token, uid, server_id}。"""
     url = f"{upstream}/Users/AuthenticateByName"
     body = json.dumps({"Username": username, "Pw": password}).encode("utf-8")
+    auth_fields = {"Client": "115-media-hub", "Device": "bridge", "DeviceId": _BRIDGE_DEVICE_ID, "Version": "1.0.0"}
     headers = {
         "Content-Type": "application/json",
-        "X-Emby-Authorization": _build_emby_authorization(
-            {"Client": "115-media-hub", "Device": "bridge", "DeviceId": _BRIDGE_DEVICE_ID, "Version": "1.0.0"}
-        ),
+        # 两个头都发：极影视认 X-Emby-Authorization，Jellyfin 12 只认 Authorization。
+        "X-Emby-Authorization": _build_emby_authorization(auth_fields),
+        "Authorization": _build_authorization_header(auth_fields),
     }
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     # 登录同样要扛 TLS 抖动：反代侧关连接时这里也会抛 SSLEOFError。
@@ -416,7 +438,7 @@ def _stable_pseudo_key(settings: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------- 头改写（T1）
 
 def _rewrite_headers(seerr_headers: Dict[str, str], token: str) -> Dict[str, str]:
-    """把 Seerr 的 Authorization 头改写为极影视认的 X-Emby-* 头。"""
+    """把 Seerr 的 Authorization 头改写为上游认的形式（X-Emby-* 与 Authorization 双发）。"""
     out: Dict[str, str] = {}
     auth_value = ""
     for name, value in seerr_headers.items():
@@ -440,7 +462,9 @@ def _rewrite_headers(seerr_headers: Dict[str, str], token: str) -> Dict[str, str
     out["X-Emby-Authorization"] = _build_emby_authorization(fields)
     if effective_token:
         out["X-Emby-Token"] = effective_token
-    out.pop("Authorization", None)
+    # Jellyfin 12 只认标准 Authorization 头，X-Emby-* 一律 400 / 401；
+    # 极影视反之。两个都发，各自取自己认的。
+    out["Authorization"] = _build_authorization_header(fields, effective_token)
     return out
 
 
@@ -661,7 +685,7 @@ async def handle(method: str, path: str, query: str, headers: Dict[str, str], bo
         return 403, {}, {"error": "emby-bridge 仅允许内网来源访问"}
 
     if not bridge_configured(settings):
-        return 503, {}, {"error": "emby-bridge 未配置：请先在参数配置页填写极影视地址与媒体库账号"}
+        return 503, {}, {"error": "emby-bridge 未配置：请先在参数配置页填写影视库地址与媒体库账号"}
 
     # 白名单校验
     if not _path_allowed(path):
@@ -699,7 +723,7 @@ async def handle(method: str, path: str, query: str, headers: Dict[str, str], bo
         token_info = _get_token(settings)
     except Exception as exc:
         logger.warning("emby-bridge 登录极影视失败：%s", exc)
-        return 502, {}, {"error": "emby-bridge 无法登录极影视"}
+        return 502, {}, {"error": "emby-bridge 无法登录影视库"}
 
     # T4a：极影视没实现 /Library/MediaFolders（实测 404，VirtualFolders 同理），
     # Seerr 拉库列表会直接报「Something went wrong while syncing libraries」。

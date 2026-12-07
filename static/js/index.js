@@ -2318,7 +2318,7 @@
             document.getElementById('help-modal').classList.remove('hidden');
         }
 
-        // 设置页「STRM 设置 / Seerr 与极影视」的分区说明：内容较长，收进 i 按钮，
+        // 设置页「STRM 设置 / Seerr 与影视库」的分区说明：内容较长，收进 i 按钮，
         // 一级界面只留字段名，不再平铺大段说明。
         const STRM_SETTINGS_HELP_HTML = `
             <div class="help-rich-section">
@@ -2384,20 +2384,26 @@
         const JYS_BRIDGE_HELP_HTML = `
             <div class="help-rich-section">
                 <div class="help-rich-title">干什么用的</div>
-                <div class="help-rich-text">复用极影视已经建好的媒体库索引，做两件事：</div>
+                <div class="help-rich-text">复用影视库里已经建好的索引（极影视 / Emby / Jellyfin 都能接），做两件事：</div>
                 <div class="help-rich-row">
                     <span class="help-rich-key">① 库存判重</span>
                     <span class="help-rich-text">「资源推荐」页标出哪部片你库里已经有了，避免重复订阅。</span>
                 </div>
                 <div class="help-rich-row">
                     <span class="help-rich-key">② Emby 桥</span>
-                    <span class="help-rich-text">让 Seerr 把极影视当成一台 Emby 服务器读索引判重。</span>
+                    <span class="help-rich-text">Seerr 不认的库（如极影视）在这里转成 Emby 协议，让它能读索引判重。</span>
                 </div>
-                <div class="help-rich-text">全程只读：不写回极影视、不代理播放。</div>
+                <div class="help-rich-text">全程只读：不写回影视库、不代理播放。</div>
+            </div>
+            <div class="help-rich-section">
+                <div class="help-rich-title">能接哪些库</div>
+                <div class="help-rich-text"><b>极影视</b>（极空间）、<b>Emby</b>、<b>Jellyfin</b> 都走 Emby 协议，填地址和账号即可。</div>
+                <div class="help-rich-text">Seerr 本身就能直连 Emby / Jellyfin / Plex，这时候接进来只是为了「资源推荐」页的已有角标与库存索引，不必再让 Seerr 走桥。</div>
+                <div class="help-rich-text">飞牛影视带 Emby 兼容服务，可先按标准 Emby 填；不通说明它走的是私有接口，要等后续适配。</div>
             </div>
             <div class="help-rich-section">
                 <div class="help-rich-title">首次配置顺序</div>
-                <div class="help-rich-text">1）填极影视地址（通常 <code>http://极空间内网IP:8021</code>）与媒体库账号密码（不是极空间登录号）。</div>
+                <div class="help-rich-text">1）填影视库地址与媒体库账号密码（极影视通常 <code>http://极空间内网IP:8021</code>，账号不是极空间登录号）。</div>
                 <div class="help-rich-text">2）点「测试连通性」确认能登录并读到媒体库列表。</div>
                 <div class="help-rich-text">3）点「立即刷新库存索引」。首次启用必须点一次，之后按「库存索引自动刷新间隔」定时刷新（默认每 24 小时一次）。</div>
             </div>
@@ -2420,7 +2426,7 @@
         `;
 
         function showJysBridgeHelp() {
-            showHelpHtml('极影视接入说明', JYS_BRIDGE_HELP_HTML);
+            showHelpHtml('影视库接入说明', JYS_BRIDGE_HELP_HTML);
         }
 
         // 内容为固定文案（无用户输入），因此这里用 innerHTML 渲染分节结构。

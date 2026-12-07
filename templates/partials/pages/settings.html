@@ -424,12 +424,12 @@
                         </div>
                     </div>
                 </section>
-                <section id="settings-group-seerr" class="group-card settings-section-card" data-settings-section="seerr" data-settings-step="5" data-settings-title="Seerr 与极影视" data-settings-nav-label="Seerr 与极影视">
+                <section id="settings-group-seerr" class="group-card settings-section-card" data-settings-section="seerr" data-settings-step="5" data-settings-title="Seerr 与影视库" data-settings-nav-label="Seerr 与影视库">
                     <div class="settings-section-header">
                         <button type="button" class="settings-section-head" aria-expanded="false" aria-controls="settings-body-seerr">
                             <span class="settings-section-step" aria-hidden="true">5</span>
                             <span class="settings-section-heading">
-                                <span class="settings-section-title">Seerr 与极影视</span>
+                                <span class="settings-section-title">Seerr 与影视库</span>
                                 <span class="settings-section-summary" data-settings-summary="seerr"></span>
                             </span>
                             <span class="settings-section-chevron" aria-hidden="true">
@@ -472,20 +472,20 @@
                                 </div>
                             </div>
                         </div>
-                        <div id="settings-emby-bridge" class="settings-subgroup space-y-4" data-settings-subgroup="emby-bridge" data-settings-anchor="极影视接入">
-                            <div class="settings-subgroup-title inline-flex items-center gap-2">极影视接入<button type="button" class="info-dot" onclick="showJysBridgeHelp()" aria-label="极影视接入说明">i</button></div>
+                        <div id="settings-emby-bridge" class="settings-subgroup space-y-4" data-settings-subgroup="emby-bridge" data-settings-anchor="影视库接入">
+                            <div class="settings-subgroup-title inline-flex items-center gap-2">影视库接入<button type="button" class="info-dot" onclick="showJysBridgeHelp()" aria-label="影视库接入说明">i</button></div>
                             <label class="flex items-center gap-3 cursor-pointer">
                                 <input id="emby_bridge_enabled" type="checkbox" class="toggle-checkbox">
-                                <span class="text-sm text-slate-300">启用极影视接入</span>
+                                <span class="text-sm text-slate-300">启用影视库接入</span>
                                 <button type="button" class="info-dot" onclick="showJysBridgeHelp()">i</button>
                             </label>
                             <div class="block">
-                                <span class="text-xs text-slate-500">极影视地址（Emby 兼容层，通常是极空间内网 8021 端口）</span>
+                                <span class="text-xs text-slate-500">影视库地址（极影视 / Emby / Jellyfin 的 Emby 接口，极影视通常是极空间内网 8021 端口）</span>
                                 <input id="emby_bridge_upstream" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="例如：http://192.168.0.2:8021">
                             </div>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div class="block">
-                                    <span class="text-xs text-slate-500">媒体库账号（不是极空间登录号）</span>
+                                    <span class="text-xs text-slate-500">媒体库账号（Emby / Jellyfin 用登录号；极影视用影视账号，不是极空间登录号）</span>
                                     <input id="emby_bridge_username" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="媒体库专用账号">
                                 </div>
                                 <div class="block">

@@ -43,9 +43,32 @@ class ParseHeaderTest(unittest.TestCase):
         self.assertNotIn("DeviceId", fields)
 
 
+class BuildAuthorizationTest(unittest.TestCase):
+    """2026-12-07 实测：``MediaBrowser`` 后必须是空格，不能是逗号。
+
+    历史实现拼出 ``MediaBrowser, Client="x"``，极影视宽容能吃，Jellyfin 12 严格
+    解析直接 400 ``Error processing request``，表现是「填了 Jellyfin 地址，测试
+    连通性永远失败」。
+    """
+
+    def test_media_browser_prefix_has_no_comma(self):
+        value = bridge._build_emby_authorization({"Client": "Seerr", "DeviceId": "abc"})
+        self.assertTrue(value.startswith('MediaBrowser Client="Seerr"'), value)
+        self.assertNotIn("MediaBrowser,", value)
+
+    def test_token_appended_to_authorization_header(self):
+        value = bridge._build_authorization_header({"Client": "Seerr", "DeviceId": "abc"}, "tok")
+        self.assertTrue(value.startswith('MediaBrowser Client="Seerr"'), value)
+        self.assertTrue(value.endswith(', Token="tok"'), value)
+
+
 class RewriteHeadersTest(unittest.TestCase):
     def test_seerr_token_is_ignored_when_bridge_has_real_one(self):
-        """Seerr 头上带的是桥伪造的伪 key，透传给极影视只会 401，必须用桥的真 token。"""
+        """Seerr 头上带的是桥伪造的伪 key，必须换成桥的真 token。
+
+        2026-12-07：现在同时发标准 ``Authorization``（Jellyfin 12 只认它）与
+        ``X-Emby-*``（极影视只认它们）。两个头里的 token 都必须是桥的真 token。
+        """
         out = bridge._rewrite_headers(
             {
                 "Authorization": 'MediaBrowser Client="Seerr", Device="Seerr", DeviceId="abc", Version="1.0.0", Token="pseudo-key"',
@@ -53,10 +76,14 @@ class RewriteHeadersTest(unittest.TestCase):
             },
             token="real-token",
         )
-        self.assertNotIn("Authorization", out)
         self.assertEqual(out["X-Emby-Token"], "real-token")
         self.assertIn("X-Emby-Authorization", out)
         self.assertIn('Client="Seerr"', out["X-Emby-Authorization"])
+        self.assertEqual(
+            out["Authorization"],
+            'MediaBrowser Client="Seerr", Device="Seerr", DeviceId="abc", Version="1.0.0", Token="real-token"',
+        )
+        self.assertNotIn("pseudo-key", out["Authorization"])
 
     def test_falls_back_to_seerr_token_when_bridge_has_none(self):
         out = bridge._rewrite_headers(

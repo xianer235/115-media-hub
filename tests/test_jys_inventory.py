@@ -211,6 +211,28 @@ class RefreshSeasonsTest(unittest.TestCase):
         owned = jys.query_inventory([{"id": 1413}])
         self.assertEqual(owned[1413]["seasons"], {"1": 12})
 
+    def test_queries_request_provider_ids_and_child_count(self):
+        """Jellyfin 默认不返回 ProviderIds / Season.ChildCount，必须显式要。
+
+        2026-12-07 实测：不带 ``Fields=ProviderIds`` 时每个条目都没有 TMDB ID，
+        判重全空；不带 ``Fields=ChildCount`` 时季集数全是 None，「已有几季几集」
+        退化成「已有」。
+        """
+        seen = {}
+        series = {"Items": [{"Type": "Series", "Name": "美国恐怖故事", "Id": "s1",
+                             "ProviderIds": {"Tmdb": "1413"}}]}
+
+        def aggregate(upstream, path, query, headers, page_size=300):
+            if "IncludeItemTypes=Season" in query:
+                seen["season"] = query
+                return (200, {}, {"Items": []})
+            seen["items"] = query
+            return (200, {}, series)
+
+        self._run(aggregate)
+        self.assertIn("Fields=ProviderIds", seen["items"])
+        self.assertIn("Fields=ChildCount", seen["season"])
+
     def test_all_seasons_failing_keeps_previous_season_rows(self):
         jys._rebuild_inventory(
             [{"tmdb_id": 1413, "name": "美国恐怖故事", "year": 2011, "media_type": "tv"}],

@@ -47,7 +47,7 @@ function setSettingsSectionOpen(card, open) {
     if (body) body.hidden = !nextOpen;
 }
 
-// 0.16.9 把「播放与点播」拆成「STRM 设置」和「Seerr 与极影视」，
+// 0.16.9 把「播放与点播」拆成「STRM 设置」和「Seerr 与影视库」，
 // 老版本记在 localStorage 里的 library 统一落到前一半，避免落到第一个分区。
 const SETTINGS_LEGACY_SECTION_KEYS = { library: 'strm' };
 
@@ -162,7 +162,7 @@ function buildSettingsSectionSummary(key) {
             const bridgeOn = settingsChecked('emby_bridge_enabled');
             return [
                 servarrConfigured ? '点播接口已开启' : '点播接口未开启',
-                bridgeOn ? '极影视已启用' : '极影视未启用',
+                bridgeOn ? '影视库已启用' : '影视库未启用',
             ].join(' · ');
         }
         case 'sources': {

@@ -135,7 +135,7 @@ class SettingsSectionLayoutFrontendTest(unittest.TestCase):
 
 
 class SettingsPlaybackSplitTest(unittest.TestCase):
-    """0.16.9：原「播放与点播」拆成「STRM 设置」与「Seerr 与极影视」两个一级分区。"""
+    """0.16.9：原「播放与点播」拆成「STRM 设置」与「Seerr 与影视库」两个一级分区。"""
 
     def setUp(self):
         self.template = SETTINGS_TEMPLATE_PATH.read_text(encoding="utf-8")
@@ -181,7 +181,7 @@ class SettingsPlaybackSplitTest(unittest.TestCase):
             self.assertIn(f"function {helper[:-2]}", self.script)
 
     def test_jys_help_explains_nfo_tmdb_id(self):
-        """极影视接入说明要提醒「影视文件夹别放没有 TMDB 编号的 NFO」，否则库存判重认不出来。"""
+        """影视库接入说明要提醒「影视文件夹别放没有 TMDB 编号的 NFO」，否则库存判重认不出来。"""
         self.assertIn("NFO", self.script)
         self.assertIn('uniqueid type="tmdb"', self.script)
         self.assertIn("立即刷新库存索引", self.script)

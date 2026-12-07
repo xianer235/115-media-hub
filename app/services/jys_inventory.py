@@ -35,6 +35,7 @@ from ..db import ensure_db, open_db
 from .emby_bridge import (
     _aggregate_items,
     _bridge_settings,
+    _build_authorization_header,
     _build_emby_authorization,
     _get_token,
     looks_like_tls_error,
@@ -252,13 +253,17 @@ def refresh_jys_inventory(settings: Dict[str, Any] = None) -> Dict[str, Any]:
         token = str(token_info.get("token", "") or "")
         upstream = s["upstream"]
         if not uid or not token:
-            raise RuntimeError("极影视登录未返回用户 ID / token")
+            raise RuntimeError("影视库登录未返回用户 ID / token")
 
+        auth_fields = {
+            "Client": "115-media-hub", "Device": "inventory",
+            "DeviceId": "115-media-hub-inventory", "Version": "1.0.0",
+        }
         headers = {
             "X-Emby-Token": token,
-            "X-Emby-Authorization": _build_emby_authorization(
-                {"Client": "115-media-hub", "Device": "inventory", "DeviceId": "115-media-hub-inventory", "Version": "1.0.0"}
-            ),
+            "X-Emby-Authorization": _build_emby_authorization(auth_fields),
+            # Jellyfin 12 只认标准 Authorization（X-Emby-* 会 401），极影视反之。
+            "Authorization": _build_authorization_header(auth_fields, token),
             "Accept": "application/json",
         }
 
@@ -281,6 +286,9 @@ def refresh_jys_inventory(settings: Dict[str, Any] = None) -> Dict[str, Any]:
                 "Recursive": "true",
                 "ParentId": lib_id,
                 "IncludeItemTypes": "Movie,Series",
+                # Jellyfin 默认不返回 ProviderIds（极影视默认返回），不带这个参数
+                # 每个条目都没有 TMDB ID，判重会全空。
+                "Fields": "ProviderIds",
             })
             # 页大小压到 300：公网 HTTPS 反代对大响应体更容易断连，库存少几条无所谓。
             status, _, payload = _aggregate_items(
@@ -323,6 +331,9 @@ def refresh_jys_inventory(settings: Dict[str, Any] = None) -> Dict[str, Any]:
                     "Recursive": "true",
                     "ParentId": lib_id,
                     "IncludeItemTypes": "Season",
+                    # 季的集数在 Jellyfin 上也要显式要：不带 ChildCount 就全是空，
+                    # 「已有几季 / 每季几集」的角标会退化成「已有（没识别到季号）」。
+                    "Fields": "ChildCount",
                 })
                 status, _, payload = _aggregate_items(
                     upstream, "/Users/%s/Items" % uid, query, headers, page_size=300
