@@ -3722,26 +3722,26 @@
             return `
                 <div class="rounded-xl border border-slate-700 p-3 space-y-3" data-media-library data-library-id="${libId}">
                     <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-                        <input data-media-library-field="name" value="${name}" class="flex-1 bg-slate-900 border-slate-700 rounded-xl p-2.5 text-sm" placeholder="名称（自己看得懂就行）">
-                        <select data-media-library-field="type" onchange="syncMediaLibraryTypeHint(this)" class="bg-slate-900 border-slate-700 rounded-xl p-2.5 text-sm">
+                        <input data-media-library-field="name" value="${name}" class="flex-1 bg-slate-900 border-slate-700 rounded-xl p-3 text-sm" placeholder="名称（自己看得懂就行）">
+                        <select data-media-library-field="type" onchange="syncMediaLibraryTypeHint(this)" class="bg-slate-900 border-slate-700 rounded-xl p-3 text-sm">
                             ${typeOptions}
                         </select>
                         <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-400 whitespace-nowrap">
                             <input type="checkbox" data-media-library-field="enabled" class="toggle-checkbox"${lib.enabled === false ? '' : ' checked'}>
                             参与库存索引
                         </label>
-                        <button type="button" onclick="removeMediaLibrary(this)" class="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs text-slate-300 whitespace-nowrap">删除</button>
+                        <button type="button" onclick="removeMediaLibrary(this)" class="px-3 py-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs leading-5 text-slate-300 whitespace-nowrap">删除</button>
                     </div>
                     <div class="block">
                         <span class="text-xs text-slate-500" data-media-library-hint>${escapeHtml(mediaLibraryTypeMeta(type).hint)}</span>
-                        <input data-media-library-field="upstream" value="${upstream}" class="w-full bg-slate-900 border-slate-700 rounded-xl p-2.5 text-sm mt-1" placeholder="http://IP:端口">
+                        <input data-media-library-field="upstream" value="${upstream}" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="http://IP:端口">
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input data-media-library-field="username" value="${username}" class="w-full bg-slate-900 border-slate-700 rounded-xl p-2.5 text-sm" placeholder="媒体库账号">
-                        <input data-media-library-field="password" type="password" value="" class="w-full bg-slate-900 border-slate-700 rounded-xl p-2.5 text-sm" placeholder="${passwordConfigured ? '密码已保存，留空不修改' : '媒体库密码'}">
+                        <input data-media-library-field="username" value="${username}" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm" placeholder="媒体库账号">
+                        <input data-media-library-field="password" type="password" value="" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm" placeholder="${passwordConfigured ? '密码已保存，留空不修改' : '媒体库密码'}">
                     </div>
                     <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-                        <button type="button" onclick="testMediaLibrary(this)" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold whitespace-nowrap">测试连通性</button>
+                        <button type="button" onclick="testMediaLibrary(this)" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs leading-5 font-bold whitespace-nowrap">测试连通性</button>
                         <span class="text-[11px] text-slate-500">只读不写，不影响已保存的配置</span>
                     </div>
                     <div data-media-library-status class="hidden"></div>
