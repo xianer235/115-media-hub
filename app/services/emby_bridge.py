@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core import get_config, normalize_http_url
+from ..core import get_config, media_libraries_from_config, normalize_http_url
 from ..http_utils import build_resilient_https_opener
 
 logger = logging.getLogger("emby_bridge")
@@ -266,13 +266,28 @@ def _normalize_upstream(upstream: str) -> str:
 # ---------------------------------------------------------------- 配置读取
 
 def _bridge_settings() -> Dict[str, Any]:
+    """桥的上游 = 影视库列表里第一个「启用且配置完整」的库。
+
+    Seerr 侧一台 Emby 服务器只能指向一个地址，所以多库里由第一条承担桥的判重
+    职责；其余库只参与面板自己的库存索引。``enabled`` 仍是桥的总开关。
+    """
     cfg = get_config()
+    libraries = media_libraries_from_config(cfg)
+    primary = next(
+        (
+            lib for lib in libraries
+            if lib.get("enabled") and lib.get("upstream") and lib.get("username") and lib.get("password")
+        ),
+        None,
+    ) or {}
     return {
         "enabled": bool(cfg.get("emby_bridge_enabled")),
-        "upstream": _normalize_upstream(cfg.get("emby_bridge_upstream", "")),
-        "username": str(cfg.get("emby_bridge_username", "") or "").strip(),
-        "password": str(cfg.get("emby_bridge_password", "") or "").strip(),
+        "upstream": _normalize_upstream(primary.get("upstream", "")),
+        "username": str(primary.get("username", "") or "").strip(),
+        "password": str(primary.get("password", "") or "").strip(),
         "allow_public": bool(cfg.get("emby_bridge_allow_public")),
+        "library_id": str(primary.get("id", "") or ""),
+        "library_name": str(primary.get("name", "") or ""),
     }
 
 

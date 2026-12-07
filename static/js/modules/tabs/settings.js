@@ -160,9 +160,11 @@ function buildSettingsSectionSummary(key) {
         case 'seerr': {
             const servarrConfigured = !!settingsValue('servarr_api_key') || !!latestSettingsSensitiveMeta.servarr_api_key;
             const bridgeOn = settingsChecked('emby_bridge_enabled');
+            const libraryCount = document.querySelectorAll('#media-library-list [data-media-library]').length;
             return [
                 servarrConfigured ? '点播接口已开启' : '点播接口未开启',
-                bridgeOn ? '影视库已启用' : '影视库未启用',
+                libraryCount ? `影视库 ${libraryCount} 个` : '未添加影视库',
+                bridgeOn ? 'Seerr 判重已开启' : 'Seerr 判重未开启',
             ].join(' · ');
         }
         case 'sources': {
@@ -607,9 +609,6 @@ function collectSettingsPayload({
         'servarr_default_savepath',
         'servarr_movie_savepath',
         'servarr_tv_savepath',
-        'emby_bridge_upstream',
-        'emby_bridge_username',
-        'emby_bridge_password',
         'jys_inventory_refresh_hours'
     ];
     const sensitiveFieldSet = new Set(Array.isArray(sensitiveSettingFields) ? sensitiveSettingFields : []);
@@ -635,6 +634,8 @@ function collectSettingsPayload({
     cfg.subscription_magnet_offline_fallback = !!document.getElementById('subscription_magnet_offline_fallback')?.checked;
     cfg.emby_bridge_enabled = !!document.getElementById('emby_bridge_enabled')?.checked;
     cfg.emby_bridge_allow_public = !!document.getElementById('emby_bridge_allow_public')?.checked;
+    // 影视库列表由库卡片渲染，按 id 提交；密码留空表示沿用已保存的那份。
+    cfg.media_libraries = typeof collectMediaLibraries === 'function' ? collectMediaLibraries() : [];
     cfg.resource_favorite_dirs = collectResourceFavoriteDirs();
     cfg.scraper_noise_phrases = parseKeywordLines(document.getElementById('scraper_noise_phrases')?.value);
     cfg.scraper_standalone_noise_words = parseKeywordLines(document.getElementById('scraper_standalone_noise_words')?.value);
@@ -2117,6 +2118,8 @@ export async function saveSettings({
         refreshSettingsSectionSummaries();
         // 刷新间隔改完，库存索引状态里的「每 N 小时自动刷新」要跟着变。
         if (typeof window.loadJysInventoryStatus === 'function') void window.loadJysInventoryStatus();
+        // 保存后重新拉一次配置，让库卡片的「密码已保存」提示更新（表单密码永远不回填）。
+        if (typeof window.reloadMediaLibraries === 'function') void window.reloadMediaLibraries();
         return true;
     }
 

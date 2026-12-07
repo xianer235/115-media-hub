@@ -476,34 +476,25 @@
                             <div class="settings-subgroup-title inline-flex items-center gap-2">影视库接入<button type="button" class="info-dot" onclick="showJysBridgeHelp()" aria-label="影视库接入说明">i</button></div>
                             <label class="flex items-center gap-3 cursor-pointer">
                                 <input id="emby_bridge_enabled" type="checkbox" class="toggle-checkbox">
-                                <span class="text-sm text-slate-300">启用影视库接入</span>
+                                <span class="text-sm text-slate-300">允许 Seerr 通过面板读影视库判重</span>
                                 <button type="button" class="info-dot" onclick="showJysBridgeHelp()">i</button>
                             </label>
-                            <div class="block">
-                                <span class="text-xs text-slate-500">影视库地址（极影视 / Emby / Jellyfin 的 Emby 接口，极影视通常是极空间内网 8021 端口）</span>
-                                <input id="emby_bridge_upstream" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="例如：http://192.168.0.2:8021">
-                            </div>
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div class="block">
-                                    <span class="text-xs text-slate-500">媒体库账号（Emby / Jellyfin 用登录号；极影视用影视账号，不是极空间登录号）</span>
-                                    <input id="emby_bridge_username" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="媒体库专用账号">
+                            <div class="block space-y-2">
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                    <span class="text-xs text-slate-500">
+                                        影视库列表（推荐页「已有」角标与 Seerr 判重共用；第一个启用的库作为 Seerr 判重来源）
+                                    </span>
+                                    <button type="button" onclick="addMediaLibrary()" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap">添加影视库</button>
                                 </div>
-                                <div class="block">
-                                    <span class="text-xs text-slate-500">媒体库密码</span>
-                                    <input id="emby_bridge_password" type="password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="媒体库账号密码">
+                                <div id="media-library-list" class="space-y-3"></div>
+                                <div id="media-library-empty" class="hidden rounded-xl border border-dashed border-slate-700 p-4 text-xs text-slate-500">
+                                    还没有添加影视库。点「添加影视库」，填上极影视 / Emby / Jellyfin 的地址与媒体库账号即可（飞牛影视没有 Emby 兼容接口，暂不能直接接）。
                                 </div>
-                            </div>
-                            <div class="block">
-                                <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-                                    <button id="emby-bridge-test-btn" type="button" onclick="testEmbyBridgeConnection()" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-sm font-bold whitespace-nowrap">测试连通性</button>
-                                    <span class="text-[11px] text-slate-500">只读不写，不影响已保存的配置</span>
-                                </div>
-                                <div id="emby-bridge-test-status" class="mt-2 hidden"></div>
                             </div>
                             <div class="block">
                                 <span class="text-xs text-slate-500 inline-flex items-center gap-2">
                                     库存索引自动刷新间隔（小时）
-                                    <button type="button" class="info-dot" onclick="showHelp('面板每隔这么多小时重新拉一次极影视全库，用于推荐页「已有」判重。填 1–720 的整数，默认 24（每天一次）。每次刷新会把全库拉两遍（条目 + 季），不建议填很小的值；刚存完片想马上看到角标，直接点下面的「立即刷新库存索引」。改完保存后，最多一分钟生效。')">i</button>
+                                    <button type="button" class="info-dot" onclick="showHelp('面板每隔这么多小时重新拉一次所有启用的影视库，用于推荐页「已有」判重。填 1–720 的整数，默认 24（每天一次）。每次刷新会把每个库拉两遍（条目 + 季），不建议填很小的值；刚存完片想马上看到角标，直接点下面的「立即刷新库存索引」。改完保存后，最多一分钟生效。')">i</button>
                                 </span>
                                 <input id="jys_inventory_refresh_hours" type="number" min="1" max="720" step="1" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" value="24">
                                 <div class="mt-1 text-[11px] text-slate-500">1–720 小时，默认 24（每天一次）</div>
@@ -518,7 +509,7 @@
                             <label class="flex items-center gap-3 cursor-pointer">
                                 <input id="emby_bridge_allow_public" type="checkbox" class="toggle-checkbox">
                                 <span class="text-sm text-slate-300">允许非内网来源访问（仅影响 Seerr 的 Emby 桥）</span>
-                                <button type="button" class="info-dot" onclick="showHelp('安全开关。Emby 桥等于把极影视的媒体库能力暴露给 Seerr，默认只放行内网来源（同一局域网）。除非你的 Seerr 从公网访问，否则不要打开。推荐页的库存判重不受此开关影响。')">i</button>
+                                <button type="button" class="info-dot" onclick="showHelp('安全开关。Emby 桥等于把第一个启用库的媒体库能力暴露给 Seerr，默认只放行内网来源（同一局域网）。除非你的 Seerr 从公网访问，否则不要打开。推荐页的库存判重不受此开关影响。')">i</button>
                             </label>
                         </div>
                     </div>

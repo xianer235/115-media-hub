@@ -285,19 +285,35 @@ async def test_ai_match(request: Request) -> JSONResponse:
 
 @router.post("/settings/emby_bridge/test")
 async def test_emby_bridge(request: Request) -> JSONResponse:
-    """测试极影视地址 + 媒体库账号密码是否可用（只读：登录一次 + 列一次库）。
+    """测试某个影视库的地址 + 账号密码是否可用（只读：登录一次 + 列一次库）。
 
-    直接用当前表单里的值测，不必先保存；密码留空时沿用已保存的那份。
+    直接用表单里的值测，不必先保存；密码留空时按 ``library_id`` 沿用已保存的那份。
+    兼容旧的 ``emby_bridge_*`` 字段名，避免浏览器缓存旧页面时接口直接 400。
     """
     incoming = await request.json()
-    incoming_payload = incoming if isinstance(incoming, dict) else {}
-    cfg = normalize_config(merge_settings_preserve_sensitive(get_config(), incoming_payload))
+    payload = incoming if isinstance(incoming, dict) else {}
+    cfg = get_config()
+    libraries = media_libraries_from_config(cfg)
+    library_id = str(payload.get("library_id", "") or "").strip()
+    target = next((lib for lib in libraries if lib.get("id") == library_id), None) or {}
+
+    upstream = str(payload.get("upstream", "") or payload.get("emby_bridge_upstream", "") or "").strip()
+    username = str(payload.get("username", "") or payload.get("emby_bridge_username", "") or "").strip()
+    password = str(payload.get("password", "") or payload.get("emby_bridge_password", "") or "")
+    if target:
+        upstream = upstream or str(target.get("upstream", "") or "")
+        username = username or str(target.get("username", "") or "")
+        if not password:
+            password = str(target.get("password", "") or "")
+    elif not password:
+        # 老页面缓存仍在提交 emby_bridge_* 字段：密码留空时沿用老的已保存密码。
+        password = str(cfg.get("emby_bridge_password", "") or "")
     try:
         result = await asyncio.to_thread(
             emby_bridge_service.test_connection,
-            str(cfg.get("emby_bridge_upstream", "") or ""),
-            str(cfg.get("emby_bridge_username", "") or ""),
-            str(cfg.get("emby_bridge_password", "") or ""),
+            upstream,
+            username,
+            password,
         )
     except Exception as exc:
         return JSONResponse(status_code=400, content={"ok": False, "msg": str(exc)})

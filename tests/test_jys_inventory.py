@@ -156,20 +156,20 @@ class RebuildInventoryTest(unittest.TestCase):
         return [{"tmdb_id": 1413, "name": "美国恐怖故事", "year": 2011, "media_type": "tv"}]
 
     def test_writes_season_rows(self):
-        jys._rebuild_inventory(self._rows(), [
+        jys._rebuild_inventory("lib1", "剧集库", self._rows(), [
             {"tmdb_id": 1413, "season_number": 1, "episode_count": 12},
             {"tmdb_id": 1413, "season_number": 2, "episode_count": 13},
         ])
         self.assertEqual(self._season_count(), 2)
 
     def test_none_keeps_previous_seasons(self):
-        jys._rebuild_inventory(self._rows(), [{"tmdb_id": 1413, "season_number": 1, "episode_count": 12}])
-        jys._rebuild_inventory(self._rows(), None)
+        jys._rebuild_inventory("lib1", "剧集库", self._rows(), [{"tmdb_id": 1413, "season_number": 1, "episode_count": 12}])
+        jys._rebuild_inventory("lib1", "剧集库", self._rows(), None)
         self.assertEqual(self._season_count(), 1)
 
     def test_empty_list_clears_seasons(self):
-        jys._rebuild_inventory(self._rows(), [{"tmdb_id": 1413, "season_number": 1, "episode_count": 12}])
-        jys._rebuild_inventory(self._rows(), [])
+        jys._rebuild_inventory("lib1", "剧集库", self._rows(), [{"tmdb_id": 1413, "season_number": 1, "episode_count": 12}])
+        jys._rebuild_inventory("lib1", "剧集库", self._rows(), [])
         self.assertEqual(self._season_count(), 0)
 
 
@@ -189,9 +189,12 @@ class RefreshSeasonsTest(unittest.TestCase):
         shutil.rmtree(self._td, ignore_errors=True)
 
     def _run(self, aggregate):
-        settings = {"enabled": True, "upstream": "https://jys.example.com", "username": "u", "password": "p"}
+        cfg = {"media_libraries": [{
+            "id": "lib1", "name": "剧集库", "type": "emby",
+            "upstream": "https://jys.example.com", "username": "u", "password": "p", "enabled": True,
+        }]}
         views = {"Items": [{"Id": "lib1", "Name": "剧集"}]}
-        with mock.patch.object(jys, "_bridge_settings", return_value=settings), \
+        with mock.patch.object(jys, "get_config", return_value=cfg), \
                 mock.patch.object(jys, "_get_token", return_value={"uid": "u1", "token": "t", "server_id": "s"}), \
                 mock.patch("app.services.emby_bridge._forward_json", return_value=(200, {}, views)), \
                 mock.patch.object(jys, "_aggregate_items", side_effect=aggregate):
@@ -235,6 +238,8 @@ class RefreshSeasonsTest(unittest.TestCase):
 
     def test_all_seasons_failing_keeps_previous_season_rows(self):
         jys._rebuild_inventory(
+            "lib1",
+            "剧集库",
             [{"tmdb_id": 1413, "name": "美国恐怖故事", "year": 2011, "media_type": "tv"}],
             [{"tmdb_id": 1413, "season_number": 1, "episode_count": 12}],
         )
@@ -265,39 +270,43 @@ class QueryInventoryTest(unittest.TestCase):
         import shutil
         shutil.rmtree(self._td, ignore_errors=True)
 
-    def _seed(self, tmdb_ids):
+    def _seed(self, tmdb_ids, library_id="lib1", library_name="主库"):
         db_module.ensure_db()
         conn = db_module.open_db()
         try:
             conn.executemany(
-                "INSERT OR REPLACE INTO jys_inventory (tmdb_id, name, year, media_type) VALUES (?, 'x', 2020, 'movie')",
-                [(i,) for i in tmdb_ids],
+                "INSERT OR REPLACE INTO jys_inventory"
+                " (library_id, tmdb_id, library_name, name, year, media_type)"
+                " VALUES (?, ?, ?, 'x', 2020, 'movie')",
+                [(library_id, i, library_name) for i in tmdb_ids],
             )
             conn.commit()
         finally:
             conn.close()
 
-    def _seed_seasons(self, rows):
+    def _seed_seasons(self, rows, library_id="lib1"):
         db_module.ensure_db()
         conn = db_module.open_db()
         try:
             conn.executemany(
-                "INSERT OR REPLACE INTO jys_inventory_season (tmdb_id, season_number, episode_count) VALUES (?, ?, ?)",
-                rows,
+                "INSERT OR REPLACE INTO jys_inventory_season"
+                " (library_id, tmdb_id, season_number, episode_count) VALUES (?, ?, ?, ?)",
+                [(library_id, tmdb_id, season, count) for tmdb_id, season, count in rows],
             )
             conn.commit()
         finally:
             conn.close()
-
-        self._seed([1, 2, 3])
-        owned = jys.query_inventory([{"id": 1}, {"id": 2}, {"id": 999}])
-        self.assertEqual(sorted(owned.keys()), [1, 2])
-        # 电影命中时 seasons 是空字典，但不能是 False/None（前端靠 truthy 判断画角标）
-        self.assertEqual(owned[1], {"seasons": {}})
 
     def test_query_empty_input(self):
         self.assertEqual(jys.query_inventory([]), {})
         self.assertEqual(jys.query_inventory(None), {})
+
+    def test_query_returns_library_names(self):
+        self._seed([1, 2, 3])
+        owned = jys.query_inventory([{"id": 1}, {"id": 2}, {"id": 999}])
+        self.assertEqual(sorted(owned.keys()), [1, 2])
+        # 电影命中时 seasons 是空字典，但不能是 False/None（前端靠 truthy 判断画角标）
+        self.assertEqual(owned[1], {"seasons": {}, "libraries": ["主库"]})
 
     def test_query_ignores_invalid_ids(self):
         self._seed([1])
@@ -319,7 +328,141 @@ class QueryInventoryTest(unittest.TestCase):
         # 季拉取失败时只有条目没有季，别把「整部已有」也丢了
         self._seed([1413])
         owned = jys.query_inventory([{"id": 1413}])
-        self.assertEqual(owned[1413], {"seasons": {}})
+        self.assertEqual(owned[1413], {"seasons": {}, "libraries": ["主库"]})
+
+    def test_multi_library_hit_lists_all_names(self):
+        self._seed([603], library_id="lib1", library_name="极影视")
+        self._seed([603], library_id="lib2", library_name="飞牛")
+        owned = jys.query_inventory([{"id": 603}])
+        self.assertEqual(owned[603]["libraries"], ["极影视", "飞牛"])
+
+    def test_multi_library_seasons_union_takes_max_episodes(self):
+        """同一部剧在两个库都有：季号取并集，同季集数取最大值（4K 库集数更全时不倒退）。"""
+        self._seed([1396], library_id="lib1", library_name="极影视")
+        self._seed([1396], library_id="lib2", library_name="飞牛")
+        self._seed_seasons([(1396, 1, 7)], library_id="lib1")
+        self._seed_seasons([(1396, 1, 10), (1396, 2, 13)], library_id="lib2")
+        owned = jys.query_inventory([{"id": 1396}])
+        self.assertEqual(owned[1396]["seasons"], {"1": 10, "2": 13})
+
+    def test_season_hit_does_not_leak_across_libraries(self):
+        """季只属于拉它的那个库：A 库有第 2 季，B 库只有第 1 季，合并后两季都算有（任一库有即算）。"""
+        self._seed([1396], library_id="lib1", library_name="极影视")
+        self._seed([1396], library_id="lib2", library_name="飞牛")
+        self._seed_seasons([(1396, 1, 7)], library_id="lib1")
+        self._seed_seasons([(1396, 2, 13)], library_id="lib2")
+        owned = jys.query_inventory([{"id": 1396}])
+        self.assertEqual(owned[1396]["seasons"], {"1": 7, "2": 13})
+
+
+class MultiLibraryRefreshTest(unittest.TestCase):
+    """多库刷新：各库独立重建；单库失败不拖累其他库；删掉的库会被清理。"""
+
+    def setUp(self):
+        import tempfile
+        self._td = tempfile.mkdtemp(prefix="jys-inventory-test-")
+        self._patch = mock.patch.object(db_module, "DB_PATH", os.path.join(self._td, "test.db"))
+        self._patch.start()
+        db_module._DB_ENSURED = False
+
+    def tearDown(self):
+        self._patch.stop()
+        import shutil
+        shutil.rmtree(self._td, ignore_errors=True)
+
+    @staticmethod
+    def _lib(lib_id, name, upstream):
+        return {
+            "id": lib_id, "name": name, "type": "emby",
+            "upstream": upstream, "username": "u", "password": "p", "enabled": True,
+        }
+
+    def _status(self):
+        with mock.patch.object(jys, "get_config", return_value=self._cfg):
+            return jys.inventory_status()
+
+    def _run(self, libraries, aggregate):
+        cfg = {"media_libraries": libraries}
+        self._cfg = cfg
+        views = {"Items": [{"Id": "lib1", "Name": "全部"}]}
+        with mock.patch.object(jys, "get_config", return_value=cfg), \
+                mock.patch.object(jys, "_get_token", return_value={"uid": "u1", "token": "t", "server_id": "s"}), \
+                mock.patch("app.services.emby_bridge._forward_json", return_value=(200, {}, views)), \
+                mock.patch.object(jys, "_aggregate_items", side_effect=aggregate):
+            return jys.refresh_jys_inventory()
+
+    def test_two_libraries_indexed_separately(self):
+        def aggregate(upstream, path, query, headers, page_size=300):
+            if "Season" in query:
+                return (200, {}, {"Items": []})
+            if "a.example" in upstream:
+                return (200, {}, {"Items": [
+                    {"Type": "Movie", "Name": "A 片", "Id": "m1", "ProviderIds": {"Tmdb": "101"}},
+                ]})
+            return (200, {}, {"Items": [
+                {"Type": "Movie", "Name": "B 片", "Id": "m2", "ProviderIds": {"Tmdb": "202"}},
+            ]})
+
+        result = self._run([
+            self._lib("libA", "极影视", "http://a.example.com"),
+            self._lib("libB", "飞牛", "http://b.example.com"),
+        ], aggregate)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["indexed"], 2)
+        owned = jys.query_inventory([{"id": 101}, {"id": 202}])
+        self.assertEqual(owned[101]["libraries"], ["极影视"])
+        self.assertEqual(owned[202]["libraries"], ["飞牛"])
+        status = self._status()
+        self.assertEqual(status["indexed_count"], 2)
+        counts = {lib["id"]: lib["indexed"] for lib in status["libraries"]}
+        self.assertEqual(counts, {"libA": 1, "libB": 1})
+
+    def test_one_library_failing_keeps_its_old_rows(self):
+        self._run([self._lib("libA", "极影视", "http://a.example.com")], lambda *a, **k: (
+            (200, {}, {"Items": [{"Type": "Movie", "Name": "A 片", "Id": "m1", "ProviderIds": {"Tmdb": "101"}}]})
+            if "Season" not in a[2] else (200, {}, {"Items": []})
+        ))
+
+        def partly_failing(upstream, path, query, headers, page_size=300):
+            if "b.example" in upstream:
+                return (502, {}, {})
+            if "Season" in query:
+                return (200, {}, {"Items": []})
+            return (200, {}, {"Items": [
+                {"Type": "Movie", "Name": "A 片 v2", "Id": "m1", "ProviderIds": {"Tmdb": "101"}},
+            ]})
+
+        result = self._run([
+            self._lib("libA", "极影视", "http://a.example.com"),
+            self._lib("libB", "飞牛", "http://b.example.com"),
+        ], partly_failing)
+
+        self.assertTrue(result["ok"])
+        failed = [item for item in result["libraries"] if not item["ok"]]
+        self.assertEqual([item["name"] for item in failed], ["飞牛"])
+        # A 库照常更新，B 库旧数据保留（这里 B 从没有过数据，所以只有 A 的 101）
+        self.assertEqual(sorted(jys.query_inventory([{"id": 101}]).keys()), [101])
+
+    def test_removed_library_rows_are_pruned(self):
+        def aggregate(upstream, path, query, headers, page_size=300):
+            if "Season" in query:
+                return (200, {}, {"Items": []})
+            return (200, {}, {"Items": [
+                {"Type": "Movie", "Name": "片", "Id": "m1", "ProviderIds": {"Tmdb": "303"}},
+            ]})
+
+        self._run([
+            self._lib("libA", "极影视", "http://a.example.com"),
+            self._lib("libB", "飞牛", "http://b.example.com"),
+        ], aggregate)
+        self.assertEqual(self._status()["indexed_count"], 2)
+
+        # 用户删掉 B 库后再刷新：B 的库存行应被清掉
+        self._run([self._lib("libA", "极影视", "http://a.example.com")], aggregate)
+        status = self._status()
+        self.assertEqual(status["indexed_count"], 1)
+        self.assertEqual([lib["id"] for lib in status["libraries"]], ["libA"])
 
 
 class RefreshFailureTest(unittest.TestCase):
@@ -356,9 +499,12 @@ class RefreshFailureTest(unittest.TestCase):
         finally:
             conn.close()
 
-        settings = {"enabled": True, "upstream": "https://jys.example.com", "username": "u", "password": "p"}
+        cfg = {"media_libraries": [{
+            "id": "lib1", "name": "电影库", "type": "emby",
+            "upstream": "https://jys.example.com", "username": "u", "password": "p", "enabled": True,
+        }]}
         views = {"Items": [{"Id": "lib1", "Name": "电影"}]}
-        with mock.patch.object(jys, "_bridge_settings", return_value=settings), \
+        with mock.patch.object(jys, "get_config", return_value=cfg), \
                 mock.patch.object(jys, "_get_token", return_value={"uid": "u1", "token": "t", "server_id": "s"}), \
                 mock.patch("app.services.emby_bridge._forward_json", return_value=(200, {}, views)), \
                 mock.patch.object(jys, "_aggregate_items", return_value=(502, {}, {})):

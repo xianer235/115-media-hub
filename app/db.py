@@ -426,11 +426,13 @@ def ensure_db() -> None:
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS jys_inventory (
+                    library_id TEXT NOT NULL DEFAULT '',
                     tmdb_id INTEGER NOT NULL,
+                    library_name TEXT NOT NULL DEFAULT '',
                     name TEXT NOT NULL DEFAULT '',
                     year INTEGER,
                     media_type TEXT NOT NULL DEFAULT 'movie',
-                    PRIMARY KEY (tmdb_id)
+                    PRIMARY KEY (library_id, tmdb_id)
                 )
                 """
             )
@@ -442,13 +444,62 @@ def ensure_db() -> None:
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS jys_inventory_season (
+                    library_id TEXT NOT NULL DEFAULT '',
                     tmdb_id INTEGER NOT NULL,
                     season_number INTEGER NOT NULL,
                     episode_count INTEGER,
-                    PRIMARY KEY (tmdb_id, season_number)
+                    PRIMARY KEY (library_id, tmdb_id, season_number)
                 )
                 """
             )
+            # 多库改造：老版本两张表的主键里没有 library_id，CREATE TABLE IF NOT EXISTS
+            # 不会改已存在的表结构，只能重建一次。老行归到 library_id=''（首次刷新时被
+            # 真实库替换），升级后到首次刷新之间推荐页角标不会消失。
+            cursor.execute("PRAGMA table_info(jys_inventory)")
+            item_columns = {row[1] for row in cursor.fetchall()}
+            if item_columns and "library_id" not in item_columns:
+                cursor.execute("ALTER TABLE jys_inventory RENAME TO jys_inventory_legacy")
+                cursor.execute(
+                    """
+                    CREATE TABLE jys_inventory (
+                        library_id TEXT NOT NULL DEFAULT '',
+                        tmdb_id INTEGER NOT NULL,
+                        library_name TEXT NOT NULL DEFAULT '',
+                        name TEXT NOT NULL DEFAULT '',
+                        year INTEGER,
+                        media_type TEXT NOT NULL DEFAULT 'movie',
+                        PRIMARY KEY (library_id, tmdb_id)
+                    )
+                    """
+                )
+                cursor.execute(
+                    "INSERT OR IGNORE INTO jys_inventory (library_id, tmdb_id, name, year, media_type)"
+                    " SELECT '', tmdb_id, name, year, media_type FROM jys_inventory_legacy"
+                )
+                cursor.execute("DROP TABLE jys_inventory_legacy")
+                cursor.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_jys_inventory_name_year ON jys_inventory(name, year)"
+                )
+            cursor.execute("PRAGMA table_info(jys_inventory_season)")
+            season_columns = {row[1] for row in cursor.fetchall()}
+            if season_columns and "library_id" not in season_columns:
+                cursor.execute("ALTER TABLE jys_inventory_season RENAME TO jys_inventory_season_legacy")
+                cursor.execute(
+                    """
+                    CREATE TABLE jys_inventory_season (
+                        library_id TEXT NOT NULL DEFAULT '',
+                        tmdb_id INTEGER NOT NULL,
+                        season_number INTEGER NOT NULL,
+                        episode_count INTEGER,
+                        PRIMARY KEY (library_id, tmdb_id, season_number)
+                    )
+                    """
+                )
+                cursor.execute(
+                    "INSERT OR IGNORE INTO jys_inventory_season (library_id, tmdb_id, season_number, episode_count)"
+                    " SELECT '', tmdb_id, season_number, episode_count FROM jys_inventory_season_legacy"
+                )
+                cursor.execute("DROP TABLE jys_inventory_season_legacy")
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tree_export_jobs (

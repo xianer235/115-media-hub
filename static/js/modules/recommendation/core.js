@@ -929,7 +929,7 @@ async function renderRecommendationGrid(items, options) {
     if (emptyEl) emptyEl.classList.add('hidden');
     gridEl.classList.remove('hidden');
 
-    // 批量查「已有」（极影视库存），拿回命中集合再渲染角标。查询失败静默降级为「都不标」。
+    // 批量查「已有」（影视库库存，多库合并），拿回命中集合再渲染角标。查询失败静默降级为「都不标」。
     try {
         const payload = items.map((item) => ({ id: item.id || item.tmdb_id, media_type: item.media_type }));
         const data = await window.MediaHubApi.postJson('/recommendation/inventory', { items: payload });
@@ -951,7 +951,7 @@ async function renderRecommendationGrid(items, options) {
         gridEl.innerHTML = '';
         gridEl.classList.add('hidden');
         // 这是「筛选后没有剩余」，不是请求失败，别用报错样式
-        showRecommendationEmpty(false, '本页条目都已在极影视库', '换一页，或关掉「隐藏已有」再看看');
+        showRecommendationEmpty(false, '本页条目都已在影视库', '换一页，或关掉「隐藏已有」再看看');
         updatePagination();
         return;
     }
@@ -1252,21 +1252,28 @@ async function applyRecommendationDefaultSavepath(mediaType) {
     setSubscriptionSavepath('0', path);
 }
 
+function ownedHitLibraries(ownedEntry) {
+    const names = Array.isArray(ownedEntry?.libraries) ? ownedEntry.libraries : [];
+    return names.map((name) => String(name || '').trim()).filter(Boolean);
+}
+
 function buildOwnedLabelHtml(item, ownedEntry, ownedSeasons, hitCount, seasonTotal) {
     if (!ownedEntry) return '';
+    const names = ownedHitLibraries(ownedEntry);
+    const from = names.length ? '（' + escapeRecHtml(names.join(' / ')) + '）' : '';
     if (item.media_type !== 'tv') {
-        return '<div class="rec-detail-owned">极影视库：已有</div>';
+        return '<div class="rec-detail-owned">影视库：已有' + from + '</div>';
     }
     if (hitCount > 0) {
         const total = Number(seasonTotal) > 0 ? '/' + seasonTotal : '';
-        return '<div class="rec-detail-owned">极影视库：已有 ' + hitCount + total + ' 季</div>';
+        return '<div class="rec-detail-owned">影视库：已有 ' + hitCount + total + ' 季' + from + '</div>';
     }
     // 库里确实有这部剧，但一条季号都对不上 TMDB（极影视把集数当季号之类的刮削错乱）。
     // 这时不能每行都写「缺」，会让人以为库里没有，只能说明季号没识别出来。
     if (ownedSeasons) {
-        return '<div class="rec-detail-owned">极影视库：已有（没识别到季号）</div>';
+        return '<div class="rec-detail-owned">影视库：已有（没识别到季号）' + from + '</div>';
     }
-    return '<div class="rec-detail-owned">极影视库：已有</div>';
+    return '<div class="rec-detail-owned">影视库：已有' + from + '</div>';
 }
 
 function renderRecDetailContent(item, detail) {
@@ -1340,7 +1347,7 @@ function renderRecDetailContent(item, detail) {
                 });
                 episodeHtml += '</div>';
                 if (ownedSeasons) {
-                    episodeHtml += '<div class="rec-detail-season-hint">打勾 = 极影视库里已有这一季；没有打勾的季库里还没有</div>';
+                    episodeHtml += '<div class="rec-detail-season-hint">打勾 = 影视库里已有这一季；没有打勾的季库里还没有</div>';
                 }
             }
         }

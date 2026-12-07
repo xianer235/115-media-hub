@@ -530,7 +530,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertIn("✓ 6 集", html)
         # 第二季库里没有 → 保持原样，不能被打上 is-owned
         self.assertIn("5 集", html)
-        self.assertIn("极影视库：已有 1/2 季", html)
+        self.assertIn("影视库：已有 1/2 季", html)
 
     def test_partial_season_shows_library_count(self):
         html = self._render(
@@ -540,7 +540,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertIn("is-partial", html)
         self.assertIn("库中 3/6 集", html)
         self.assertIn("✓ 5 集", html)
-        self.assertIn("极影视库：已有 2/2 季", html)
+        self.assertIn("影视库：已有 2/2 季", html)
 
     def test_owned_without_usable_season_numbers_says_so(self):
         # 极影视把集数当季号时（实测 6.6%），季行全对不上，顶部不能只说「已有」
@@ -552,7 +552,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         html = self._render()
         self.assertNotIn("rec-detail-season-hint", html)
         self.assertNotIn("is-owned", html)
-        self.assertNotIn("极影视库", html)
+        self.assertNotIn("影视库：已有", html)
 
 
 if __name__ == "__main__":

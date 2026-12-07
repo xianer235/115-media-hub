@@ -965,7 +965,10 @@ _SETTINGS_CONFIG_KEY_ORDER_AFTER_AUTH: Tuple[str, ...] = (
     "servarr_default_savepath",
     "servarr_movie_savepath",
     "servarr_tv_savepath",
-    # 极影视库存索引自动刷新间隔（小时）
+    # 影视库接入（多库列表）与库存索引自动刷新间隔（小时）
+    "media_libraries",
+    "emby_bridge_enabled",
+    "emby_bridge_allow_public",
     "jys_inventory_refresh_hours",
     # 其他页面维护的数据
     "mount_points",
@@ -1027,6 +1030,7 @@ def default_config() -> Dict[str, Any]:
         "servarr_default_savepath": "",
         "servarr_movie_savepath": "",
         "servarr_tv_savepath": "",
+        "media_libraries": [],
         "jys_inventory_refresh_hours": JYS_INVENTORY_REFRESH_HOURS_DEFAULT,
         "strm_proxy_base_url": "",
         "api_115_rate_limit_seconds": API_115_RATE_LIMIT_SECONDS,
@@ -3245,9 +3249,120 @@ def normalize_scraper_noise_words(value: Any) -> List[str]:
     return normalized
 
 
+# ---------------------------------------------------------------- 影视库列表（多库）
+
+# 类型只决定设置页提示文案与默认名称，协议层统一按 Emby 接口处理。
+MEDIA_LIBRARY_TYPES: Tuple[str, ...] = ("jys", "emby", "jellyfin", "fnos")
+
+_MEDIA_LIBRARY_TYPE_LABELS = {
+    "jys": "极影视",
+    "emby": "Emby",
+    "jellyfin": "Jellyfin",
+    "fnos": "飞牛影视",
+}
+
+MEDIA_LIBRARY_MAX_COUNT = 8
+
+
+def normalize_media_library_upstream(value: Any) -> str:
+    """补协议、去尾斜杠。地址可以带路径（如飞牛影视的 ``/emby``）。"""
+    text = str(value or "").strip().rstrip("/")
+    if not text:
+        return ""
+    if not re.match(r"^https?://", text, flags=re.IGNORECASE):
+        text = "http://" + text
+    return text
+
+
+def _media_library_id(upstream: str, username: str, index: int) -> str:
+    """按「地址 + 账号 + 位置」派生稳定 id：改名/改密码不会让库存行错位。"""
+    seed = f"{upstream}\n{username}\n{index}"
+    return "ml_" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:12]
+
+
+def normalize_media_libraries(
+    value: Any, legacy_cfg: Dict[str, Any] = None
+) -> List[Dict[str, Any]]:
+    """规整影视库列表：``[{id, name, type, upstream, username, password, enabled}]``。
+
+    - id 必须稳定：前端提交时带，缺失时按地址 + 账号 + 位置派生；
+    - ``value is None`` 表示老配置（还没有这个键），此时若存在老的
+      ``emby_bridge_*`` 字段就自动迁移成第一条；用户主动删空列表（``[]``）不会被复活。
+    """
+    migrate_legacy = value is None
+    raw_items = value
+    if isinstance(raw_items, str):
+        try:
+            raw_items = json.loads(raw_items)
+        except Exception:
+            raw_items = []
+    if not isinstance(raw_items, list):
+        raw_items = []
+
+    libraries: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for index, item in enumerate(raw_items):
+        if not isinstance(item, dict):
+            continue
+        upstream = normalize_media_library_upstream(item.get("upstream", ""))
+        username = str(item.get("username", "") or "").strip()
+        password = str(item.get("password", "") or "")
+        lib_type = str(item.get("type", "") or "").strip().lower()
+        if lib_type not in MEDIA_LIBRARY_TYPES:
+            lib_type = "emby"
+        name = str(item.get("name", "") or "").strip() or _MEDIA_LIBRARY_TYPE_LABELS[lib_type]
+        lib_id = str(item.get("id", "") or "").strip()
+        suffix = 0
+        while not lib_id or lib_id in seen_ids:
+            lib_id = _media_library_id(upstream, username, index + suffix)
+            suffix += 1
+        seen_ids.add(lib_id)
+        libraries.append({
+            "id": lib_id,
+            "name": name[:60],
+            "type": lib_type,
+            "upstream": upstream,
+            "username": username,
+            "password": password,
+            "enabled": bool(item.get("enabled", True)),
+        })
+        if len(libraries) >= MEDIA_LIBRARY_MAX_COUNT:
+            break
+
+    if not migrate_legacy or not isinstance(legacy_cfg, dict):
+        return libraries
+
+    # 0.16.22 及之前是「单库 + 一组 emby_bridge_* 字段」，升级后迁移成列表第一条。
+    legacy_upstream = normalize_media_library_upstream(legacy_cfg.get("emby_bridge_upstream", ""))
+    legacy_user = str(legacy_cfg.get("emby_bridge_username", "") or "").strip()
+    legacy_pwd = str(legacy_cfg.get("emby_bridge_password", "") or "")
+    if not (legacy_upstream or legacy_user or legacy_pwd):
+        return []
+    return [{
+        "id": _media_library_id(legacy_upstream, legacy_user, 0),
+        "name": "极影视",
+        "type": "jys",
+        "upstream": legacy_upstream,
+        "username": legacy_user,
+        "password": legacy_pwd,
+        "enabled": True,
+    }]
+
+
+def media_libraries_from_config(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """读规整后的库列表；直接传未 normalize 的 dict 时按老字段兜底迁移。"""
+    source = cfg if isinstance(cfg, dict) else {}
+    if "media_libraries" in source:
+        return normalize_media_libraries(source.get("media_libraries") or [], source)
+    return normalize_media_libraries(None, source)
+
+
 def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     merged = default_config()
-    merged.update(cfg or {})
+    raw_cfg = cfg if isinstance(cfg, dict) else {}
+    # 用原始配置判断「有没有这个键」：老配置没有 → 迁移；用户删空列表 → 保持为空。
+    raw_media_libraries = raw_cfg.get("media_libraries", None)
+    merged.update(raw_cfg)
 
     if "webhook_secret" not in merged:
         merged["webhook_secret"] = ""
@@ -3330,6 +3445,8 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     merged["jys_inventory_refresh_hours"] = max(
         JYS_INVENTORY_REFRESH_HOURS_MIN, min(JYS_INVENTORY_REFRESH_HOURS_MAX, jys_refresh_hours)
     )
+    # 影视库列表：老配置（没有这个键）从 emby_bridge_* 迁移一条；用户删空则保持为空。
+    merged["media_libraries"] = normalize_media_libraries(raw_media_libraries, merged)
     if "ai_match_enabled" not in merged:
         merged["ai_match_enabled"] = False
     if "ai_match_base_url" not in merged:

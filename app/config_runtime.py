@@ -41,6 +41,49 @@ def _is_blank_secret_value(value: Any) -> bool:
     return False
 
 
+def _merge_media_library_secrets(existing: Any, incoming: Any) -> Any:
+    """影视库列表里的密码：提交时留空表示「沿用已保存的那份」，按 id 匹配。
+
+    库列表是结构化配置，不走 ``sensitive_keys`` 那套「整键留空则跳过」的逻辑，
+    否则用户只改地址、不动密码时会把密码冲掉。
+    """
+    if not isinstance(incoming, list):
+        return incoming
+    current = existing if isinstance(existing, list) else []
+    saved_passwords = {
+        str(item.get("id") or ""): str(item.get("password") or "")
+        for item in current
+        if isinstance(item, dict)
+    }
+    merged_items: List[Any] = []
+    for item in incoming:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        if _is_blank_secret_value(entry.get("password")):
+            saved = saved_passwords.get(str(entry.get("id") or ""))
+            if saved:
+                entry["password"] = saved
+        merged_items.append(entry)
+    return merged_items
+
+
+def _mask_media_library_secrets(source: Dict[str, Any]) -> None:
+    """下发给前端前清空每个库的密码，只留「是否已配置」标记。"""
+    libraries = source.get("media_libraries")
+    if not isinstance(libraries, list):
+        return
+    masked: List[Any] = []
+    for item in libraries:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        entry["password_configured"] = bool(str(item.get("password") or "").strip())
+        entry["password"] = ""
+        masked.append(entry)
+    source["media_libraries"] = masked
+
+
 def merge_settings_preserve_sensitive(
     existing: Dict[str, Any],
     incoming: Dict[str, Any],
@@ -54,6 +97,9 @@ def merge_settings_preserve_sensitive(
 
     merged = {**current}
     for key, value in payload.items():
+        if key == "media_libraries":
+            merged[key] = _merge_media_library_secrets(current.get("media_libraries"), value)
+            continue
         if key in sensitive_key_set and _is_blank_secret_value(value):
             continue
         merged[key] = value
@@ -78,4 +124,5 @@ def build_public_settings_payload(
             safe_payload[key] = ""
     safe_payload["sensitive_configured"] = meta
     safe_payload["cookie_health"] = build_cookie_health_payload(source)
+    _mask_media_library_secrets(safe_payload)
     return safe_payload
