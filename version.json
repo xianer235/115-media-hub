@@ -1,8 +1,8 @@
 {
-  "version": "0.16.22",
-  "buildDate": "2026-12-02T19:20:00+08:00",
+  "version": "0.16.23",
+  "buildDate": "2026-12-07T22:32:11+08:00",
   "notes": [
-    "订阅运行记录改 5 条每页翻页，并支持长期保留/定时清理；极影视库存索引的刷新间隔可在设置页填；任务卡片右侧按钮与标题块垂直居中"
+    "影视库接入支持多库，可接 Emby / Jellyfin（修三处 Jellyfin 12 协议偏差，认证头拼错是既有 bug）；设置页「Seerr 与极影视」改名「Seerr 与影视库」"
   ],
   "changelogUrl": "https://github.com/xianer235/115-media-hub/blob/main/CHANGELOG.md",
   "projectUrl": "https://github.com/xianer235/115-media-hub"
