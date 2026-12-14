@@ -1257,6 +1257,8 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
 
     cfg = get_config()
     offline_provider_name = ""
+    cross_copy_target = None
+    target_provider_name = ""
     if is_offline_link:
         requested_offline_provider = str(
             data.get("offline_provider", "") or data.get("magnet_provider", "") or ""
@@ -1281,6 +1283,31 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
             return JSONResponse(status_code=400, content={"ok": False, "msg": f"{share_provider.label} 未启用"})
         if not share_provider.get_cookie(cfg):
             return JSONResponse(status_code=400, content={"ok": False, "msg": f"请先在参数配置中填写 {share_provider.label} 认证信息"})
+        # 跨盘保存：先转存到源网盘中转，再跨盘复制到目标网盘（首期只支持夸克分享 → 115）。
+        requested_target = str(data.get("target_provider", "") or "").strip().lower()
+        if requested_target and requested_target != share_provider.name:
+            if share_provider.name != "quark":
+                return JSONResponse(
+                    status_code=400,
+                    content={"ok": False, "msg": f"{share_provider.label} 分享暂不支持跨盘保存"},
+                )
+            target_provider = get_provider_or_none(requested_target)
+            if not target_provider:
+                return JSONResponse(status_code=400, content={"ok": False, "msg": "目标网盘不存在"})
+            if not bool(getattr(target_provider, "supports_upload", False)):
+                return JSONResponse(
+                    status_code=400,
+                    content={"ok": False, "msg": f"{target_provider.label} 暂不支持作为跨盘保存目标"},
+                )
+            if not bool(enabled_map.get(target_provider.name, target_provider.name in ("115", "quark"))):
+                return JSONResponse(status_code=400, content={"ok": False, "msg": f"{target_provider.label} 未启用"})
+            if not target_provider.get_cookie(cfg):
+                return JSONResponse(
+                    status_code=400,
+                    content={"ok": False, "msg": f"请先在参数配置中填写 {target_provider.label} 认证信息"},
+                )
+            cross_copy_target = target_provider
+            target_provider_name = target_provider.name
 
     savepath = normalize_relative_path(data.get("savepath", ""))
     if not savepath:
@@ -1291,14 +1318,21 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
     # 落点在接收夹时没有监控任务，但仍要保留自动处理能力给快捷导入。
     # provider 决定「同名相对路径」算哪个接收夹，必须在查重和落库之前算好。
     inbox_provider = offline_provider_name if is_offline_link else (
-        share_provider.name if share_provider else ""
+        target_provider_name if cross_copy_target is not None else (
+            share_provider.name if share_provider else ""
+        )
     )
     matched_inbox = match_quick_import_inbox(cfg, savepath, provider=inbox_provider)
     inbox_task_name = str(matched_inbox.get("name", "") or "").strip()
     quick_import_inbox = bool(inbox_task_name)
 
     async with resource_job_create_lock:
-        existing = find_existing_resource_job(resource, savepath, inbox_task_name)
+        existing = find_existing_resource_job(
+            resource,
+            savepath,
+            inbox_task_name,
+            target_provider=target_provider_name,
+        )
         if existing and not allow_duplicate:
             existing_status = str(existing.get("status", "")).strip().lower()
             if existing_status == "completed":
@@ -1322,8 +1356,9 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
         if is_offline_link:
             matched_monitor = match_monitor_task_for_savepath(cfg, savepath, provider=offline_provider_name)
             monitor_task_name = matched_monitor.get("task_name", "")
-        elif share_provider and share_provider.supports_monitor:
-            matched_monitor = match_monitor_task_for_savepath(cfg, savepath, provider=share_provider.name)
+        elif share_provider and (share_provider.supports_monitor or cross_copy_target is not None):
+            monitor_provider = target_provider_name if cross_copy_target is not None else share_provider.name
+            matched_monitor = match_monitor_task_for_savepath(cfg, savepath, provider=monitor_provider)
             monitor_task_name = matched_monitor.get("task_name", "")
         # 路径解析会访问网盘上游，远端容器网络慢时不应阻塞点击请求。
         # 这里仅记录用户意图，具体 folder_id 由后台导入任务解析并写回。
@@ -1345,6 +1380,14 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
                 "offline_provider_label": mp.label if is_offline_link and mp else "115",
                 "magnet_provider": offline_provider_name,
                 "magnet_provider_label": mp.label if is_offline_link and mp else "115",
+                **(
+                    {
+                        "cross_copy_target_provider": target_provider_name,
+                        "cross_copy_target_label": target_provider.label,
+                    }
+                    if cross_copy_target is not None
+                    else {}
+                ),
             },
         }
         if is_share_receive_link:
@@ -1361,6 +1404,7 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
         "auto_refresh": payload["auto_refresh"],
         "quick_import_inbox": quick_import_inbox,
         "monitor_scan_path": matched_monitor.get("full_path", ""),
+        "target_provider": target_provider_name or (share_provider.name if share_provider else ""),
     }
 
 

@@ -167,6 +167,7 @@ context.GM_setValue = async (key, value) => { store[key] = value; writes.push([k
                     "webhookUrl": "http://x/webhook/电影",
                     "savepath": "自存",
                     "delaySeconds": 0,
+                    "saveOnly": False,
                     "enabled": True,
                 }
             ],
@@ -605,4 +606,76 @@ context.fetch = async (url, init) => {{
         self.assertEqual([item["via"] for item in result["attempts"]], ["gm"])
         self.assertIn("已提交过", result["toast"])
         self.assertIn("任务中心", result["toast"])
+        self.assertEqual(result["buttonText"], "115")
+
+
+class MagnetHelperSaveOnlyTest(unittest.TestCase):
+    """仅保存模式：POST /webhook/save，不绑定监控任务，不生成 STRM。"""
+
+    def test_resolve_push_url_switches_save_only_task_to_webhook_save(self):
+        result = run_userscript(
+            "({"
+            "  saveOnly: api.resolvePushUrl({ webhookUrl: 'http://hub:18080/webhook/电影', saveOnly: true }),"
+            "  normal: api.resolvePushUrl({ webhookUrl: 'http://hub:18080/webhook/电影', saveOnly: false }),"
+            "  bareHost: api.resolvePushUrl({ webhookUrl: 'http://hub:18080', saveOnly: true }),"
+            "  already: api.resolvePushUrl({ webhookUrl: 'http://hub:18080/webhook/save', saveOnly: true })"
+            "})"
+        )
+        self.assertEqual(result["saveOnly"], "http://hub:18080/webhook/save")
+        self.assertEqual(result["normal"], "http://hub:18080/webhook/电影")
+        self.assertEqual(result["bareHost"], "http://hub:18080/webhook/save")
+        self.assertEqual(result["already"], "http://hub:18080/webhook/save")
+
+    def test_save_only_task_requires_savepath(self):
+        result = run_userscript(
+            "({"
+            "  empty: api.validateManagerTask({ name: '自存', webhookUrl: 'http://x/webhook/save', savepath: '', saveOnly: true }),"
+            "  filled: api.validateManagerTask({ name: '自存', webhookUrl: 'http://x/webhook/save', savepath: '电影/自存', saveOnly: true }),"
+            "  normalEmpty: api.validateManagerTask({ name: '接收', webhookUrl: 'http://x/webhook/接收', savepath: '', saveOnly: false })"
+            "})"
+        )
+        self.assertIn("仅保存", result["empty"])
+        self.assertIn("保存路径", result["empty"])
+        self.assertEqual(result["filled"], "")
+        self.assertEqual(result["normalEmpty"], "")
+
+    def test_normalize_task_keeps_save_only_flag(self):
+        result = run_userscript(
+            "api.normalizeTaskList([{ id: 't1', name: '自存', webhookUrl: 'http://x/webhook/自存', "
+            "savepath: '电影/自存', saveOnly: true }])"
+        )
+        self.assertTrue(result[0]["saveOnly"])
+
+    def test_save_only_push_posts_to_save_endpoint(self):
+        setup = DOM_SETUP + """
+const requests = [];
+context.GM_getValue = (key, fallback) => (key === 'magnet_push_secret_v2' ? 's3cret' : fallback);
+context.GM_setValue = () => {};
+context.GM_xmlhttpRequest = (opts) => {
+  requests.push({ url: opts.url, body: opts.data });
+  setTimeout(() => opts.onload({ status: 200, responseText: '{"ok":true}' }), 0);
+};
+"""
+        magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef"
+        result = run_userscript(
+            f"""
+(async () => {{
+  await api.loadPersistedState();
+  const button = makeEl('button');
+  await api.pushMagnet(
+    {{ name: '自存', webhookUrl: 'http://hub:18080/webhook/随便', savepath: '电影/自存', saveOnly: true }},
+    {json.dumps(magnet)},
+    button
+  );
+  const toast = registry.find((el) => el.id === 'mh-core-toast');
+  return {{ requests, toast: toast ? toast.textContent : '', buttonText: button.textContent }};
+}})()
+""",
+            setup,
+        )
+        self.assertEqual(len(result["requests"]), 1)
+        self.assertEqual(result["requests"][0]["url"], "http://hub:18080/webhook/save")
+        payload = json.loads(result["requests"][0]["body"])
+        self.assertEqual(payload["savepath"], "电影/自存")
+        self.assertIn("仅保存", result["toast"])
         self.assertEqual(result["buttonText"], "115")

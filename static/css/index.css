@@ -7178,6 +7178,58 @@
             background: rgba(2, 6, 23, 0.24);
             padding: 0.64rem;
         }
+        .resource-target-provider-options {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            margin-top: 0.45rem;
+        }
+        .resource-target-provider-option {
+            flex: 1 1 0;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 0.14rem;
+            padding: 0.5rem 0.65rem;
+            border-radius: 0.7rem;
+            border: 1px solid rgba(51, 65, 85, 0.86);
+            background: rgba(15, 23, 42, 0.55);
+            color: #cbd5e1;
+            font-size: 0.78rem;
+            font-weight: 700;
+            line-height: 1.3;
+            text-align: left;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+        .resource-target-provider-option:hover {
+            border-color: rgba(56, 189, 248, 0.55);
+            background: rgba(14, 165, 233, 0.12);
+            color: #f8fafc;
+        }
+        .resource-target-provider-option.is-active {
+            border-color: rgba(56, 189, 248, 0.85);
+            background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(37, 99, 235, 0.2));
+            color: #f8fafc;
+            box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22) inset;
+        }
+        .resource-target-provider-name {
+            font-size: 0.82rem;
+            font-weight: 800;
+            color: inherit;
+        }
+        .resource-target-provider-tag {
+            font-size: 0.65rem;
+            font-weight: 700;
+            color: #7dd3fc;
+        }
+        .resource-target-provider-note {
+            margin-top: 0.45rem;
+            font-size: 0.7rem;
+            line-height: 1.55;
+            color: #94a3b8;
+        }
         .resource-save-readonly {
             min-height: 48px;
             display: flex;
@@ -9977,6 +10029,28 @@
         html.theme-day .resource-save-section {
             background: rgba(255,255,255,0.94);
             border-color: rgba(203, 213, 225, 0.88);
+        }
+        html.theme-day .resource-target-provider-option {
+            border-color: rgba(203, 213, 225, 0.92);
+            background: rgba(255, 255, 255, 0.94);
+            color: #334155;
+        }
+        html.theme-day .resource-target-provider-option:hover {
+            border-color: rgba(14, 165, 233, 0.55);
+            background: rgba(224, 242, 254, 0.85);
+            color: #0f172a;
+        }
+        html.theme-day .resource-target-provider-option.is-active {
+            border-color: rgba(2, 132, 199, 0.75);
+            background: linear-gradient(135deg, rgba(186, 230, 253, 0.95), rgba(224, 242, 254, 0.95));
+            color: #0c4a6e;
+            box-shadow: 0 0 0 1px rgba(2, 132, 199, 0.14) inset;
+        }
+        html.theme-day .resource-target-provider-tag {
+            color: #0369a1;
+        }
+        html.theme-day .resource-target-provider-note {
+            color: #64748b;
         }
         html.theme-day .resource-favorite-dir-panel {
             border-top-color: rgba(203, 213, 225, 0.9);
@@ -18798,6 +18872,61 @@
             outline-offset: 2px;
         }
         .settings-section-save-compact { display: none; }
+        .settings-unsaved-hint {
+            display: inline-flex;
+            align-items: center;
+            min-height: 26px;
+            padding: 0.15rem 0.55rem;
+            border-radius: 999px;
+            border: 1px solid rgba(251, 191, 36, 0.45);
+            background: rgba(120, 53, 15, 0.35);
+            color: #fcd34d;
+            font-size: 0.7rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .settings-unsaved-hint.hidden { display: none; }
+        .settings-section-save-btn.has-unsaved {
+            box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35), 0 10px 22px rgba(16, 185, 129, 0.22);
+        }
+        html.theme-day .settings-unsaved-hint {
+            border-color: #f59e0b;
+            background: #fef3c7;
+            color: #92400e;
+        }
+        .settings-secret-tools {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.35rem;
+            margin-top: 0.35rem;
+        }
+        .settings-secret-btn {
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.55);
+            color: #94a3b8;
+            font-size: 0.7rem;
+            font-weight: 700;
+            line-height: 1.2;
+            padding: 0.2rem 0.62rem;
+            cursor: pointer;
+            transition: color 0.16s ease, border-color 0.16s ease;
+        }
+        .settings-secret-btn:hover {
+            color: #e2e8f0;
+            border-color: rgba(56, 189, 248, 0.4);
+        }
+        .settings-secret-btn:disabled { opacity: 0.55; cursor: default; }
+        .settings-secret-btn:focus-visible {
+            outline: 2px solid rgba(56, 189, 248, 0.7);
+            outline-offset: 2px;
+        }
+        html.theme-day .settings-secret-btn {
+            border-color: #dbe4ee;
+            background: #f1f5f9;
+            color: #475569;
+        }
         .settings-section-card { padding: 0; }
         .settings-section-header {
             display: flex;

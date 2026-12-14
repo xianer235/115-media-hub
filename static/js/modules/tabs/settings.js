@@ -24,6 +24,30 @@ let latestStorageState = {
     pendingPath: '',
 };
 let storageActionBusy = false;
+let settingsDirty = false;
+
+function syncSettingsDirtyUI() {
+    const hint = document.getElementById('settings-unsaved-hint');
+    const saveBtn = document.querySelector('#settings-section-navbar .settings-section-save-btn');
+    const dirty = !!settingsDirty;
+    if (hint) hint.classList.toggle('hidden', !dirty);
+    if (saveBtn) {
+        saveBtn.classList.toggle('has-unsaved', dirty);
+        saveBtn.setAttribute('aria-label', dirty ? '保存全部配置（有未保存的修改）' : '保存全部配置');
+    }
+}
+
+function markSettingsDirty() {
+    if (settingsDirty) return;
+    settingsDirty = true;
+    syncSettingsDirtyUI();
+}
+
+function clearSettingsDirty() {
+    if (!settingsDirty) return;
+    settingsDirty = false;
+    syncSettingsDirtyUI();
+}
 
 const SETTINGS_OPEN_SECTION_STORAGE_KEY = 'settings-open-section';
 const SETTINGS_OPEN_SECTION_ALL = 'all';
@@ -266,10 +290,22 @@ export function initSettingsSectionNav() {
                 }
             });
         });
+        window.markSettingsDirty = markSettingsDirty;
         page.addEventListener('change', (event) => {
             if (!event.target || !event.target.closest('#page-settings')) return;
+            markSettingsDirty();
             refreshSettingsSectionSummaries();
         });
+        page.addEventListener('input', (event) => {
+            if (!event.target || !event.target.closest('#page-settings')) return;
+            markSettingsDirty();
+        });
+        window.addEventListener('beforeunload', (event) => {
+            if (!settingsDirty) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
+        syncSettingsDirtyUI();
 
         const remembered = readRememberedSettingsSection();
         if (remembered === SETTINGS_OPEN_SECTION_ALL) {
@@ -678,6 +714,11 @@ function collectSettingsPayload({
 
     const rawJysRefreshHours = parseInt(document.getElementById('jys_inventory_refresh_hours')?.value || '', 10);
     cfg.jys_inventory_refresh_hours = Math.min(720, Math.max(1, Number.isFinite(rawJysRefreshHours) ? rawJysRefreshHours : 24));
+
+    const rawCrossMaxConcurrent = parseInt(document.getElementById('cross_copy_max_concurrent')?.value || '', 10);
+    cfg.cross_copy_max_concurrent = Math.min(8, Math.max(1, Number.isFinite(rawCrossMaxConcurrent) ? rawCrossMaxConcurrent : 3));
+    const rawCrossDownloadParallel = parseInt(document.getElementById('cross_copy_download_parallel')?.value || '', 10);
+    cfg.cross_copy_download_parallel = Math.min(8, Math.max(1, Number.isFinite(rawCrossDownloadParallel) ? rawCrossDownloadParallel : 4));
 
     cfg.monitor_tasks = typeof getMonitorTasks === 'function' ? (getMonitorTasks() || []) : [];
 
@@ -1228,10 +1269,20 @@ export async function manualSign115({
     }
 }
 
+function revealGeneratedSecretInput(input) {
+    if (!input) return;
+    input.type = 'text';
+    const tools = input.parentElement?.querySelector('.settings-secret-tools');
+    const toggle = tools?.querySelector('[data-secret-action="toggle"]');
+    if (toggle) toggle.textContent = '隐藏';
+}
+
 export function generateWebhookSecret({ showToast } = {}) {
     const input = document.getElementById('webhook_secret');
     if (!input) return;
     input.value = randomAlphaNumericSecret(32);
+    revealGeneratedSecretInput(input);
+    markSettingsDirty();
     input.focus();
     input.select();
     if (typeof showToast === 'function') {
@@ -1243,6 +1294,8 @@ export function generateServarrApiKey({ showToast } = {}) {
     const input = document.getElementById('servarr_api_key');
     if (!input) return;
     input.value = randomAlphaNumericSecret(32);
+    revealGeneratedSecretInput(input);
+    markSettingsDirty();
     input.focus();
     input.select();
     if (typeof showToast === 'function') {
@@ -2110,6 +2163,9 @@ export async function saveSettings({
         if (typeof applySensitiveConfigMeta === 'function') {
             applySensitiveConfigMeta(nextSensitiveMeta);
         }
+        clearSettingsDirty();
+        if (typeof window.clearSettingSecretCache === 'function') window.clearSettingSecretCache();
+        if (typeof window.resetAutoFilledSettingSecrets === 'function') window.resetAutoFilledSettingSecrets();
         if (typeof showToast === 'function') {
             showToast('配置已保存', { tone: 'success', duration: 2400, placement: 'top-center' });
         }

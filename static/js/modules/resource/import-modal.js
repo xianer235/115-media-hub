@@ -449,10 +449,13 @@
             if (!titleEl || !detailGrid || !rawCard || !savePanel || !saveHintEl || !footer || !submitBtn || !closeBtn) return;
 
             const currentLinkType = getEffectiveResourceLinkType(item);
+            const sourceProvider = getResourceSourceProviderForLinkType(currentLinkType);
+            const sourceProviderLabel = sourceProvider ? getResourceProviderLabel(sourceProvider) : '源网盘';
             const currentProvider = getResourceProviderForLinkType(currentLinkType);
             const currentProviderLabel = currentProvider ? getResourceProviderLabel(currentProvider) : '下载网盘';
             const currentProviderMeta = (window.providerMeta || []).find(m => m.name === currentProvider);
             const providerSupportsMonitor = !!currentProviderMeta?.supports_monitor;
+            const crossCopyActive = isResourceCrossCopySaveActive(currentLinkType);
             syncResourceProviderUI();
             renderResourceFavoriteDirs();
 
@@ -468,7 +471,7 @@
             const canOpenImport = canOpenResourceImport(item);
             const canSubmitNow = ed2kMode
                 ? (isLinkTypeCookieConfigured('ed2k') && isResourceEd2kReady())
-                : canImportResource(item);
+                : (canImportResource(item) && (!crossCopyActive || isProviderCookieConfigured(currentProvider)));
             const canSubmit = canSubmitNow && !resourceSubmitBusy;
             const showPrimaryAction = importMode ? true : canOpenImport;
             footer.className = showPrimaryAction
@@ -500,6 +503,8 @@
                 submitBtn.innerText = resourceEd2kState.loading ? '正在解析资源外链...' : `保存 ${selectedCount} 个文件`;
             } else if (importMode && batchMode) {
                 submitBtn.innerText = `批量下载到 ${currentProviderLabel}（${batchCount} 条）`;
+            } else if (importMode && crossCopyActive) {
+                submitBtn.innerText = `跨盘保存到 ${currentProviderLabel}`;
             } else {
                 submitBtn.innerText = getResourceImportLabel(item);
             }
@@ -519,7 +524,10 @@
                     hints.push(`已识别 ${batchCount} 条磁力链接，将按同一保存目录和延时设置依次导入。`);
                 }
                 if (!isLinkTypeCookieConfigured(currentLinkType)) {
-                    hints.push(`还没有配置${currentProviderLabel}认证信息。你可以先查看并填写保存资源和保存目录，但真正提交前需要先补上认证信息。`);
+                    hints.push(`还没有配置${sourceProviderLabel}认证信息。你可以先查看并填写保存资源和保存目录，但真正提交前需要先补上认证信息。`);
+                }
+                if (crossCopyActive && !isProviderCookieConfigured(currentProvider)) {
+                    hints.push(`还没有配置${currentProviderLabel}认证信息，跨盘保存前请先到参数配置填写。`);
                 }
                 if (!providerSupportsMonitor) {
                     hints.push(`${currentProviderLabel} 链路不会联动文件夹监控，也不会自动触发 strm 刷新。`);
@@ -531,7 +539,9 @@
                             : (monitorState.tasks || [])
                     ).filter(task => String(task?.task_type || 'scan') !== 'inbox').length;
                     if (!taskCount) {
-                        hints.push(`还没有配置文件夹监控任务：可以保存到 ${currentProviderLabel}，但不会自动生成 STRM。`);
+                        hints.push(crossCopyActive
+                            ? `还没有配置文件夹监控任务：可以跨盘复制到 ${currentProviderLabel}，但不会自动生成 STRM。`
+                            : `还没有配置文件夹监控任务：可以保存到 ${currentProviderLabel}，但不会自动生成 STRM。`);
                     }
                 }
             }
@@ -556,6 +566,7 @@
             selectedResourceItem = item;
             resourceModalMode = mode === 'import' ? 'import' : 'detail';
             resourceModalLinkType = getEffectiveResourceLinkType(item);
+            resourceTargetProvider = '';
             document.getElementById('resource-import-poster').innerHTML = buildResourcePoster(item);
             document.getElementById('resource-import-title').innerText = item.title || '未命名资源';
             document.getElementById('resource-import-subtitle').innerText = `来源：${item.source_name || item.channel_name || '手动录入'} / 时间：${item.published_at ? formatTimeText(item.published_at) : formatTimeText(item.created_at)}`;
@@ -650,10 +661,54 @@
             selectedResourceItem = null;
             resourceModalMode = 'detail';
             resourceModalLinkType = '';
+            resourceTargetProvider = '';
             resetResourceEd2kState();
             setResourceBatchImportItems([]);
             resetResourceShareState();
             hideLockedModal('resource-import-modal');
+        }
+
+        // 切换「直接转存 / 跨盘保存」目标：重载目标网盘的记忆目录与预览，避免沿用另一个网盘的目录。
+        function setResourceTargetProvider(name) {
+            const linkType = String(resourceModalLinkType || '').trim().toLowerCase();
+            const sourceProvider = getResourceSourceProviderForLinkType(linkType);
+            const targets = getResourceCrossCopyTargetOptions(sourceProvider);
+            const normalized = String(name || '').trim().toLowerCase();
+            const sourceName = String(sourceProvider || '').trim().toLowerCase();
+            const isSource = !!normalized && normalized === sourceName;
+            const isTarget = targets.some(p => p.name === normalized);
+            if (!isSource && !isTarget) return;
+            const nextResolved = isSource ? sourceProvider : normalized;
+            if (nextResolved === getResourceTargetProviderForLinkType(linkType)) return;
+            resourceTargetProvider = isSource ? '' : normalized;
+            const provider = getCurrentResourceProvider();
+            resourceFolderEntries = [];
+            resourceFolderSummary = { folder_count: 0, file_count: 0 };
+            resourceFolderEntriesComplete = false;
+            resourceFolderShowAllFiles = false;
+            resourceTargetPreviewEntries = [];
+            resourceTargetPreviewSummary = { folder_count: 0, file_count: 0 };
+            resourceTargetPreviewError = '';
+            syncResourceProviderUI();
+            renderResourceFavoriteDirs();
+            renderResourceImportSummary();
+            if (!isProviderCookieConfigured(provider)) {
+                const rootTrail = [{ id: '0', name: '根目录' }];
+                resourceFolderTrail = rootTrail;
+                setSelectedResourceFolder('0', '', { loadPreview: false, persist: false, trail: rootTrail });
+                renderResourceTargetPreview();
+                if (selectedResourceItem) renderResourceModalLayout(selectedResourceItem);
+                return;
+            }
+            const rememberedFolder = getRememberedResourceFolderSelection();
+            resourceFolderTrail = normalizeResourceFolderTrail(rememberedFolder.trail);
+            setSelectedResourceFolder(
+                rememberedFolder.folder_id || '0',
+                rememberedFolder.display_path || '',
+                { loadPreview: true, persist: false, trail: resourceFolderTrail }
+            );
+            renderResourceTargetPreview();
+            if (selectedResourceItem) renderResourceModalLayout(selectedResourceItem);
         }
 
         function shouldConfirmDuplicateShareJob(error) {
@@ -724,6 +779,9 @@
                 const currentLinkType = getEffectiveResourceLinkType(selectedResourceItem);
                 const currentProvider = getCurrentResourceProvider();
                 const currentProviderLabel = currentProvider ? getResourceProviderLabel(currentProvider) : '下载网盘';
+                const sourceProvider = getResourceSourceProviderForLinkType(currentLinkType);
+                const sourceProviderLabel = sourceProvider ? getResourceProviderLabel(sourceProvider) : '源网盘';
+                const crossCopyActive = isResourceCrossCopySaveActive(currentLinkType);
                 const magnetProvider = currentLinkType === 'magnet' ? getResourceSelectedMagnetProvider() : getResourceDefaultMagnetProvider();
                 const selectionState = getResourceShareSelectionState();
                 const hasLoadedShareSelectableOption = Object.keys(resourceShareEntryIndex || {}).length > 0;
@@ -738,6 +796,9 @@
                         return showToast('提取码格式不正确，请输入 1-16 位字母或数字', { tone: 'warn', duration: 3000, placement: 'top-center' });
                     }
                     resourceShareReceiveCode = receiveCode;
+                }
+                if (crossCopyActive && !isProviderCookieConfigured(currentProvider)) {
+                    return showToast(`请先在参数配置中填写${currentProviderLabel}认证信息`, { tone: 'warn', duration: 2800, placement: 'top-center' });
                 }
                 const folderSelectionValid = await ensureResourceFolderSelectionValid({ phase: 'submit' });
                 if (!folderSelectionValid) return;
@@ -917,9 +978,13 @@
                     payload.share_selection = selectionState;
                     if (receiveCode) payload.receive_code = receiveCode;
                 }
+                if (crossCopyActive) {
+                    payload.target_provider = currentProvider;
+                    payload.cross_copy = true;
+                }
                 let data = {};
                 try {
-                    data = await createResourceJobWithDuplicateConfirm(payload, { providerLabel: currentProviderLabel });
+                    data = await createResourceJobWithDuplicateConfirm(payload, { providerLabel: sourceProviderLabel });
                 } catch (e) {
                     showToast(`提交失败：${e?.message || '网络请求失败'}`, { tone: 'error', duration: 3200, placement: 'top-center' });
                     return;
@@ -935,16 +1000,20 @@
                 refreshResourceJobsAfterSubmit();
                 const matchedTaskName = String(data.monitor_task_name || '').trim();
                 const providerSupportsMonitor = !!((window.providerMeta || []).find(m => m.name === currentProvider)?.supports_monitor);
+                const copyPrefix = crossCopyActive
+                    ? `，将先转存到${sourceProviderLabel}中转，再跨盘复制到${currentProviderLabel}`
+                    : '';
+                const finishLabel = crossCopyActive ? '复制完成' : '保存完成';
                 const tail = !providerSupportsMonitor
                     ? `，${currentProviderLabel} 不联动文件夹监控`
                     : (
                         matchedTaskName
-                            ? (data.auto_refresh ? `，保存完成后会自动触发“${matchedTaskName}”` : `，已匹配“${matchedTaskName}”，可稍后手动触发刷新`)
+                            ? (data.auto_refresh ? `，${finishLabel}后会自动触发“${matchedTaskName}”` : `，已匹配“${matchedTaskName}”，可稍后手动触发刷新`)
                             : (data.quick_import_inbox
-                                ? '，保存后由接收夹整理分发'
+                                ? (crossCopyActive ? '，复制完成后由接收夹整理分发' : '，保存后由接收夹整理分发')
                                 : '，未纳入文件夹监控，不会自动生成 STRM')
                     );
-                showToast(`已创建导入任务 #${data.job_id}${tail}`, { tone: 'success', duration: 3000, placement: 'top-center' });
+                showToast(`已创建导入任务 #${data.job_id}${copyPrefix}${tail}`, { tone: 'success', duration: 3000, placement: 'top-center' });
             } finally {
                 releaseResourceSubmitLock(submitLockToken);
             }
@@ -1303,6 +1372,7 @@
             openResourceDetailModal,
             openResourceImportModal,
             closeResourceJobModal,
+            setResourceTargetProvider,
             submitResourceJob,
             copyResourceRecord,
             renderResourceFolderList,

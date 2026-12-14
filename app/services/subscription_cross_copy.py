@@ -457,6 +457,7 @@ def _stage_share_to_quark(
     existing_episodes: Optional[Set[int]] = None,
     prescanned_files: Optional[List[Dict[str, Any]]] = None,
     share_payload: Optional[Dict[str, Any]] = None,
+    selected_entries: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """把夸克分享转存到中转目录，返回本次真正新进来的条目。
 
@@ -491,43 +492,67 @@ def _stage_share_to_quark(
     share_payload = share_payload or quark_provider.resolve_share_payload(
         cookie, share_url, "", receive_code
     )
-    listed = quark_provider.list_share_entries(cookie, share_payload, cid="0")
-    # 真实 provider 返回 {"entries": [...], "summary": ...}（见 base.list_share_entries
-    # 的 Dict 契约），不是裸列表；2026-10-20 真机发现这里按列表迭代导致分享永远
-    # 被判定为空，订阅补源转存整链不可用。
-    raw_entries = listed.get("entries", []) if isinstance(listed, dict) else (listed or [])
-    entries = [entry for entry in raw_entries if isinstance(entry, dict)]
-    if not entries:
-        raise RuntimeError("分享内没有可转存的文件")
-
     folder_id = ""
     skipped: List[str] = []
     share_entries: List[Dict[str, Any]] = []
-    for entry in entries:
-        entry_id = _entry_id(entry)
-        name = _entry_name(entry)
-        if not entry_id or not name:
-            continue
-        share_entries.append(
-            {
-                "id": entry_id,
-                "name": name,
-                "size": _entry_size(entry),
-                "is_dir": _entry_is_dir(entry),
-                "fid_token": str(
-                    entry.get("fid_token", "") or entry.get("share_fid_token", "") or ""
-                ).strip(),
-            }
-        )
-    if not share_entries:
-        raise RuntimeError("分享内没有可转存的文件")
+    if selected_entries is not None:
+        # 调用方（资源中心跨盘保存）已经让用户勾选好条目，照单转存即可：
+        # 不必再扫分享根目录（用户可能只选了子目录里的文件），也不做剧集筛选。
+        for item in selected_entries:
+            if not isinstance(item, dict):
+                continue
+            entry_id = _entry_id(item)
+            name = _entry_name(item)
+            if not entry_id or not name:
+                continue
+            share_entries.append(
+                {
+                    "id": entry_id,
+                    "name": name,
+                    "size": _entry_size(item),
+                    "is_dir": _entry_is_dir(item),
+                    "fid_token": str(
+                        item.get("fid_token", "") or item.get("share_fid_token", "") or ""
+                    ).strip(),
+                    "parent_id": str(item.get("parent_id", "") or "0").strip() or "0",
+                }
+            )
+        if not share_entries:
+            raise RuntimeError("没有选择要转存的文件")
+    else:
+        listed = quark_provider.list_share_entries(cookie, share_payload, cid="0")
+        # 真实 provider 返回 {"entries": [...], "summary": ...}（见 base.list_share_entries
+        # 的 Dict 契约），不是裸列表；2026-10-20 真机发现这里按列表迭代导致分享永远
+        # 被判定为空，订阅补源转存整链不可用。
+        raw_entries = listed.get("entries", []) if isinstance(listed, dict) else (listed or [])
+        entries = [entry for entry in raw_entries if isinstance(entry, dict)]
+        if not entries:
+            raise RuntimeError("分享内没有可转存的文件")
+        for entry in entries:
+            entry_id = _entry_id(entry)
+            name = _entry_name(entry)
+            if not entry_id or not name:
+                continue
+            share_entries.append(
+                {
+                    "id": entry_id,
+                    "name": name,
+                    "size": _entry_size(entry),
+                    "is_dir": _entry_is_dir(entry),
+                    "fid_token": str(
+                        entry.get("fid_token", "") or entry.get("share_fid_token", "") or ""
+                    ).strip(),
+                }
+            )
+        if not share_entries:
+            raise RuntimeError("分享内没有可转存的文件")
 
     # 剧集 + 本盘已有进度时，只把「缺的集」转存进夸克中转，而不是整包。
     # 以前是整包转存、再去中转目录里筛：文件虽然筛掉了，但夸克配额已经被整包
     # 占住（不付费账号一个 30GB 的季包就塞满），转存那几秒也白等。
     # 扫不出文件（目录读取失败 / 层级太深）才退回整包，至少不会一集都补不上。
     episode_filtered = False
-    if prescanned_files is not None:
+    if selected_entries is None and prescanned_files is not None:
         # 调用方（register_cross_copy_from_candidates）已经只读扫过这个分享、
         # 按「本盘缺哪几集」算好了清单。这里直接照单转存：
         # ① 不重复扫一次分享目录；② 不再要求「本盘已有进度」才筛集——
@@ -563,7 +588,8 @@ def _stage_share_to_quark(
             + "、".join(f"E{int(item.get('episode', 0) or 0)}" for item in pending_files)
         )
     elif (
-        task is not None
+        selected_entries is None
+        and task is not None
         and str(task.get("media_type", "") or "").strip().lower() == "tv"
         and (int(last_episode or 0) > 0 or existing_episodes)
     ):

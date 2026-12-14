@@ -172,11 +172,14 @@ async def _create_userscript_magnet_job(
     log_label: str,
     task_delay_seconds: int = 0,
     extra: Optional[Dict[str, Any]] = None,
+    auto_refresh: bool = True,
+    savepath_missing_msg: str = "",
 ) -> JSONResponse:
     """按用户脚本 webhook 的入参创建一个磁力离线任务。
 
-    ``/webhook/{task_name}``（绑定监控任务）与 ``/webhook/quick-import``（接收夹快捷导入）
-    共用这段逻辑：去重口径、延时、日志与响应结构都保持一致。
+    ``/webhook/{task_name}``（绑定监控任务）、``/webhook/quick-import``（接收夹快捷导入）
+    与 ``/webhook/save``（仅保存，不刷新不生成 STRM）共用这段逻辑：去重口径、日志与响应结构
+    保持一致；``auto_refresh`` 为 False 时只等待离线完成并标记完成。
     """
     normalized_savepath = normalize_relative_path(savepath)
     if not normalized_savepath:
@@ -184,7 +187,8 @@ async def _create_userscript_magnet_job(
             status_code=400,
             content={
                 "ok": False,
-                "msg": "磁力任务缺少 savepath：普通监控任务必须填该任务目录内的保存路径；接收夹任务可以留空（留空即默认落到接收夹）",
+                "msg": savepath_missing_msg
+                or "磁力任务缺少 savepath：普通监控任务必须填该任务目录内的保存路径；接收夹任务可以留空（留空即默认落到接收夹）",
             },
         )
     cookie_115 = str(cfg.get("cookie_115", "")).strip()
@@ -206,7 +210,9 @@ async def _create_userscript_magnet_job(
         parsed_delay = max(0, int(payload.get("delayTime", 0) or 0))
     except Exception:
         parsed_delay = 0
-    refresh_delay_seconds = parsed_delay if parsed_delay > 0 else max(0, int(task_delay_seconds or 0))
+    refresh_delay_seconds = (
+        parsed_delay if parsed_delay > 0 else max(0, int(task_delay_seconds or 0))
+    ) if auto_refresh else 0
     resource_title = _resolve_magnet_title(payload, magnet_link)
     resource = sanitize_resource_job_input(
         {
@@ -254,13 +260,14 @@ async def _create_userscript_magnet_job(
             "monitor_task_name": monitor_task_name,
             "inbox_task_name": normalized_inbox_task_name,
             "refresh_delay_seconds": refresh_delay_seconds,
-            "auto_refresh": True,
+            "auto_refresh": bool(auto_refresh),
             "extra": job_extra,
         },
     )
     submit_background(run_resource_job, job_id, label="resource-webhook-magnet")
     await write_monitor_log(
-        f"Webhook 磁力任务已创建: {log_label} | job=#{job_id} | savepath={normalized_savepath} | delay={refresh_delay_seconds}s",
+        f"Webhook 磁力任务已创建: {log_label} | job=#{job_id} | savepath={normalized_savepath} | delay={refresh_delay_seconds}s"
+        + ("" if auto_refresh else " | 仅保存不生成 STRM"),
         "info",
     )
     if title:
@@ -273,7 +280,7 @@ async def _create_userscript_magnet_job(
             "task_name": monitor_task_name,
             "savepath": normalized_savepath,
             "title": resource_title,
-            "auto_refresh": True,
+            "auto_refresh": bool(auto_refresh),
         }
     )
 
@@ -584,6 +591,47 @@ async def delete_monitor(request: Request) -> Dict[str, Any]:
     await asyncio.to_thread(_delete_monitor_runtime_records, task_name)
     schedule_ui_state_push(0)
     return {"ok": True}
+
+
+@webhook_router.post("/webhook/save")
+async def webhook_save_only(request: Request) -> JSONResponse:
+    """油猴脚本「仅保存」模式：只把磁力离线到 115，不绑定监控任务，也不生成 STRM。
+
+    必须注册在 ``/webhook/{task_name}`` 之前，否则 ``save`` 会被当成监控任务名。
+    """
+    body_bytes = await request.body()
+    body_text = body_bytes.decode("utf-8", errors="replace")
+    if not body_text.strip():
+        return JSONResponse(status_code=400, content={"ok": False, "msg": "请求体不能为空"})
+    try:
+        payload = json.loads(body_text)
+    except Exception:
+        return JSONResponse(status_code=400, content={"ok": False, "msg": "请求体必须是 JSON"})
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={"ok": False, "msg": "请求体必须是 JSON 对象"})
+
+    cfg = get_config()
+    verify_error = _verify_webhook_auth(request, cfg, body_text)
+    if verify_error:
+        await write_monitor_log(f"Webhook 仅保存校验失败: {verify_error}", "warn")
+        return JSONResponse(status_code=401, content={"ok": False, "msg": verify_error})
+
+    savepath = normalize_userscript_savepath(cfg, payload.get("savepath", ""))
+    return await _create_userscript_magnet_job(
+        cfg,
+        payload,
+        savepath=savepath,
+        monitor_task_name="",
+        log_label="仅保存",
+        task_delay_seconds=0,
+        auto_refresh=False,
+        savepath_missing_msg="仅保存模式必须填写 115 目标保存路径（savepath）",
+        extra={
+            "webhook_task_name": str(payload.get("task_name", "") or "").strip(),
+            "webhook_target": "save_only",
+            "save_only": 1,
+        },
+    )
 
 
 @webhook_router.post("/webhook/{task_name}")

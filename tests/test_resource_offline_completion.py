@@ -356,6 +356,65 @@ class OfflineCompletionWatchTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(counts, {"电视剧监控": 1, "电影监控": 1})
 
+    def test_save_only_job_is_watched_even_without_monitor_or_auto_refresh(self):
+        save_only = build_watch_job(
+            id=75,
+            monitor_task_name="",
+            auto_refresh=False,
+            extra={"save_only": 1, "offline_url": MAGNET_LINK},
+        )
+        manual = build_watch_job(id=76, monitor_task_name="", auto_refresh=False, extra={})
+        with mock.patch.object(
+            resource_service, "list_resource_jobs", return_value=[save_only, manual]
+        ):
+            pending = resource_service._list_pending_offline_jobs_for_watch()
+
+        self.assertEqual([job["id"] for job in pending], [75])
+
+    async def test_save_only_completion_marks_completed_without_monitor_refresh(self):
+        provider = FakeOfflineWatchProvider(
+            tasks=[
+                {
+                    "info_hash": "af33bd45b385b16a4bef434c760e0182",
+                    "url": "",
+                    "name": "example",
+                    "status": 2,
+                    "percentDone": 100,
+                    "size": 1000,
+                    "wp_path_id": "season-folder",
+                }
+            ]
+        )
+        job = build_watch_job(
+            id=77,
+            monitor_task_name="",
+            auto_refresh=False,
+            extra={
+                "save_only": 1,
+                "offline_provider": "115",
+                "offline_task_hash": "AF33BD45B385B16A4BEF434C760E0182",
+                "offline_url": MAGNET_LINK,
+                "offline_poll_started_ts": time.time() - 60,
+            },
+        )
+        with mock.patch.object(
+            resource_service, "list_resource_jobs", return_value=[job]
+        ), mock.patch.object(resource_service, "get_config", return_value={}), mock.patch.object(
+            resource_service, "get_provider_or_none", return_value=provider
+        ), mock.patch.object(resource_service, "update_resource_job") as update_job, mock.patch.object(
+            resource_service, "trigger_resource_job_refresh"
+        ) as trigger:
+            await resource_service.poll_offline_resource_jobs_once()
+
+        trigger.assert_not_called()
+        completion = next(
+            call for call in update_job.call_args_list
+            if call.kwargs.get("status") == "completed"
+        )
+        self.assertIn("仅保存", completion.kwargs["status_detail"])
+        self.assertIn("不生成 STRM", completion.kwargs["status_detail"])
+        self.assertTrue(completion.kwargs.get("finished_at"))
+
 
 class OfflineSubmitFlowTest(unittest.IsolatedAsyncioTestCase):
     class SubmitProvider:
@@ -490,6 +549,81 @@ class OfflineSubmitFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("保存到接收夹：离线完成后自动整理分发", final["status_detail"])
         self.assertNotIn("不会自动生成 STRM", final["status_detail"])
         self.assertEqual(submit.call_args.args[0], resource_service.poll_offline_resource_jobs_once)
+
+    async def test_save_only_submit_waits_for_download_without_monitor_refresh(self):
+        provider = self.SubmitProvider({"message": "已接收"})
+        job = {
+            "id": 84,
+            "resource_id": 0,
+            "title": "仅保存磁力任务",
+            "link_url": MAGNET_LINK,
+            "link_type": "magnet",
+            "folder_id": "save-folder",
+            "savepath": "电影/自存",
+            "monitor_task_name": "",
+            "refresh_delay_seconds": 0,
+            "auto_refresh": False,
+            "status": "pending",
+            "extra": {"offline_provider": "115", "save_only": 1},
+            "extra_json": json.dumps({"offline_provider": "115", "save_only": 1}),
+        }
+        updates = []
+        with mock.patch.object(resource_service, "get_resource_job", return_value=job), mock.patch.object(
+            resource_service, "get_resource_item", return_value={}
+        ), mock.patch.object(resource_service, "get_config", return_value={}), mock.patch.object(
+            resource_service, "get_provider_or_none", return_value=provider
+        ), mock.patch.object(
+            resource_service,
+            "update_resource_job",
+            side_effect=lambda job_id, **fields: updates.append((job_id, fields)),
+        ), mock.patch.object(resource_service, "submit_background") as submit, mock.patch.object(
+            resource_service, "release_process_memory"
+        ):
+            await resource_service.run_resource_job(84)
+
+        final = updates[-1][1]
+        self.assertEqual(final["status"], "submitted")
+        self.assertIn("仅保存", final["status_detail"])
+        self.assertIn("不生成 STRM", final["status_detail"])
+        submit.assert_called_once()
+        self.assertEqual(submit.call_args.args[0], resource_service.poll_offline_resource_jobs_once)
+
+    async def test_save_only_duplicate_submit_completes_without_waiting(self):
+        provider = self.SubmitProvider({"errcode": 10008, "message": "任务已存在"})
+        job = {
+            "id": 85,
+            "resource_id": 0,
+            "title": "仅保存磁力任务",
+            "link_url": MAGNET_LINK,
+            "link_type": "magnet",
+            "folder_id": "save-folder",
+            "savepath": "电影/自存",
+            "monitor_task_name": "",
+            "refresh_delay_seconds": 0,
+            "auto_refresh": False,
+            "status": "pending",
+            "extra": {"offline_provider": "115", "save_only": 1},
+            "extra_json": json.dumps({"offline_provider": "115", "save_only": 1}),
+        }
+        updates = []
+        with mock.patch.object(resource_service, "get_resource_job", return_value=job), mock.patch.object(
+            resource_service, "get_resource_item", return_value={}
+        ), mock.patch.object(resource_service, "get_config", return_value={}), mock.patch.object(
+            resource_service, "get_provider_or_none", return_value=provider
+        ), mock.patch.object(
+            resource_service,
+            "update_resource_job",
+            side_effect=lambda job_id, **fields: updates.append((job_id, fields)),
+        ), mock.patch.object(resource_service, "submit_background") as submit, mock.patch.object(
+            resource_service, "release_process_memory"
+        ):
+            await resource_service.run_resource_job(85)
+
+        final = updates[-1][1]
+        self.assertEqual(final["status"], "completed")
+        self.assertIn("已存在", final["status_detail"])
+        self.assertIn("仅保存", final["status_detail"])
+        submit.assert_not_called()
 
 
 class OfflineFolderRefreshTest(unittest.IsolatedAsyncioTestCase):

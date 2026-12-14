@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         115-media-hub助手
 // @namespace    http://tampermonkey.net/
-// @version      2.7.2
+// @version      2.8.0
 // @description  检测网页 magnet / torrent / 115 / 夸克分享链接并生成快捷按钮（点 115 后的弹窗内可一键复制磁力）
 // @author       仙儿
 // @license      MIT
@@ -157,6 +157,18 @@
         } catch (err) {
             return text;
         }
+    }
+
+    // 「仅保存」任务统一走后台 /webhook/save：不绑定监控任务、不生成 STRM。
+    // 用户仍只填一个像 http://host:端口/webhook/任意任务名 的地址，这里把 /webhook/ 之后替换成 save。
+    function resolvePushUrl(task) {
+        const raw = String(task && task.webhookUrl || '').trim();
+        if (!raw) return '';
+        if (!task.saveOnly) return raw;
+        if (/\/webhook\/[^/?#]*\/?$/i.test(raw)) {
+            return raw.replace(/\/webhook\/[^/?#]*\/?$/i, '/webhook/save');
+        }
+        return `${raw.replace(/\/+$/, '')}/webhook/save`;
     }
 
     function encodeUrlForRequest(url) {
@@ -353,6 +365,7 @@
             webhookUrl: normalizeWebhookUrl(payload.webhookUrl || ''),
             savepath: normalizeSavePath(payload.savepath || ''),
             delaySeconds: Math.max(0, parseInt(payload.delaySeconds, 10) || 0),
+            saveOnly: payload.saveOnly === true || payload.saveOnly === 1 || payload.saveOnly === '1' || payload.saveOnly === 'true',
             enabled: typeof payload.enabled === 'boolean' ? payload.enabled : true
         };
     }
@@ -1048,7 +1061,8 @@
     }
 
     function activeTasks() {
-        return tasks.filter((t) => t.enabled && t.name && t.webhookUrl && t.savepath);
+        // 普通任务保存路径可留空（接收夹任务由后台默认落到接收夹）；仅保存任务必须填 115 目标目录。
+        return tasks.filter((t) => t.enabled && t.name && t.webhookUrl && (t.saveOnly ? !!t.savepath : true));
     }
 
     async function chooseTask(candidates, sourceLink) {
@@ -1101,10 +1115,12 @@
                             <button type="button" data-mh-picker-action="pick" data-task-id="${escapeHtml(task.id)}" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;cursor:pointer;transition:all .16s ease;">
                                 <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;">
                                     <div style="font-size:13px;font-weight:700;color:#f8fafc;">${escapeHtml(task.name)}</div>
-                                    <div style="font-size:11px;color:#93c5fd;">+${Number(task.delaySeconds || 0)}s</div>
+                                    ${task.saveOnly
+                                        ? '<div style="font-size:11px;color:#fbbf24;">仅保存 · 不生成 STRM</div>'
+                                        : `<div style="font-size:11px;color:#93c5fd;">+${Number(task.delaySeconds || 0)}s</div>`}
                                 </div>
-                                <div style="margin-top:4px;font-size:12px;color:#cbd5e1;">${escapeHtml(task.savepath)}</div>
-                                <div style="margin-top:2px;font-size:11px;color:#94a3b8;">${escapeHtml(task.webhookUrl)}</div>
+                                <div style="margin-top:4px;font-size:12px;color:#cbd5e1;">${escapeHtml(task.savepath || '')}</div>
+                                <div style="margin-top:2px;font-size:11px;color:#94a3b8;">${escapeHtml(resolvePushUrl(task))}</div>
                             </button>
                         `).join('')}
                         ${canCopySource ? `
@@ -1224,8 +1240,9 @@
             const magnet = await resolveMagnetFromSource(source);
             const payload = buildPayload(task, magnet);
             const bodyText = JSON.stringify(payload);
+            const pushUrl = resolvePushUrl(task);
             // 每次尝试（GM / fetch 兜底）都重新签名，避免重发同一份签名被服务端防重放挡下。
-            const result = await postJson(task.webhookUrl, async () => ({
+            const result = await postJson(pushUrl, async () => ({
                 'Content-Type': 'application/json',
                 'Accept': 'application/json, text/plain, */*',
                 ...(await buildSignedHeaders(secret, bodyText))
@@ -1247,7 +1264,15 @@
                 setButtonState(button, 'error');
                 return;
             }
-            showToast(fromTorrent ? `已转换 torrent 并推送到任务: ${task.name}` : `已推送到任务: ${task.name}`);
+            const taskName = task && task.name ? task.name : '';
+            const saveOnly = !!(task && task.saveOnly);
+            if (saveOnly) {
+                showToast(fromTorrent
+                    ? `已转换 torrent 并提交仅保存任务: ${taskName}（不生成 STRM）`
+                    : `已提交仅保存任务: ${taskName}（不生成 STRM）`);
+            } else {
+                showToast(fromTorrent ? `已转换 torrent 并推送到任务: ${taskName}` : `已推送到任务: ${taskName}`);
+            }
             setButtonState(button, 'idle');
         } catch (err) {
             showToast(`推送失败: ${err.message || '未知错误'}`, 'error');
@@ -1454,6 +1479,7 @@
     function validateManagerTask(task) {
         if (!task.name) return '任务名称不能为空';
         if (!task.webhookUrl || !isHttpUrl(task.webhookUrl)) return '请求地址必须是 http:// 或 https://';
+        if (task.saveOnly && !task.savepath) return '仅保存任务必须填写 115 目标保存路径';
         // 保存路径允许留空：绑定接收夹任务时后台会默认落到接收夹（接收夹就是分类前的中转目录，
         // 不需要用户每次想路径）；绑定普通监控任务时后台会返回明确的 400，要求填任务目录内的路径。
         return '';
@@ -1487,9 +1513,16 @@
                 <div style="font-size:12px;font-weight:700;color:#f8fafc;">${title}</div>
                 <div style="margin-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                     <input data-editor-field="name" type="text" placeholder="名称：只在脚本内显示，例如：自存电影" value="${escapeHtml(task.name || '')}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
-                    <input data-editor-field="webhookUrl" type="text" placeholder="完整请求地址，如 http://192.168.1.100:18080/webhook/任务名" value="${escapeHtml(task.webhookUrl || '')}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
-                    <input data-editor-field="savepath" type="text" placeholder="保存路径：监控任务填其扫描路径内；接收夹任务填接收夹或子目录（可留空）" value="${escapeHtml(task.savepath || '')}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
-                    <input data-editor-field="delaySeconds" type="number" min="0" step="1" title="延迟：导入成功后等待几秒再刷新；0 使用监控任务默认延迟" value="${Number(task.delaySeconds || 0)}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
+                    <input data-editor-field="webhookUrl" type="text" placeholder="完整请求地址，如 http://192.168.1.100:18080/webhook/任务名（仅保存任务会改走 /webhook/save）" value="${escapeHtml(task.webhookUrl || '')}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
+                    <input data-editor-field="savepath" type="text" placeholder="保存路径：监控任务填其扫描路径内；接收夹任务可留空；仅保存任务填 115 目标目录（必填）" value="${escapeHtml(task.savepath || '')}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
+                    <input data-editor-field="delaySeconds" type="number" min="0" step="1" title="延迟：导入成功后等待几秒再刷新；0 使用监控任务默认延迟；仅保存任务忽略该项" value="${Number(task.delaySeconds || 0)}" style="padding:8px 10px;border:1px solid #475569;border-radius:8px;background:#020617;color:#f8fafc;outline:none;">
+                </div>
+                <div style="margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <label style="display:flex;align-items:center;gap:6px;color:#fbbf24;cursor:pointer;">
+                        <input data-editor-field="saveOnly" type="checkbox" ${task.saveOnly ? 'checked' : ''}>
+                        仅保存（不绑定监控任务，不生成 STRM）
+                    </label>
+                    <span style="font-size:12px;color:#94a3b8;">仅保存只把磁力离线到 115 目标目录，完成后不刷新监控、不生成 STRM；保存路径必填。</span>
                 </div>
                 <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                     <label style="display:flex;align-items:center;gap:6px;color:#cbd5e1;cursor:pointer;">
@@ -1512,6 +1545,7 @@
         const webhookInput = editorEl.querySelector('[data-editor-field="webhookUrl"]');
         const savepathInput = editorEl.querySelector('[data-editor-field="savepath"]');
         const delayInput = editorEl.querySelector('[data-editor-field="delaySeconds"]');
+        const saveOnlyInput = editorEl.querySelector('[data-editor-field="saveOnly"]');
         const enabledInput = editorEl.querySelector('[data-editor-field="enabled"]');
         if (!nameInput || !webhookInput || !savepathInput || !delayInput) return null;
         return normalizeTask({
@@ -1520,6 +1554,7 @@
             webhookUrl: webhookInput.value,
             savepath: savepathInput.value,
             delaySeconds: delayInput.value,
+            saveOnly: saveOnlyInput ? !!saveOnlyInput.checked : fallback.saveOnly,
             enabled: enabledInput ? !!enabledInput.checked : fallback.enabled
         });
     }
@@ -1565,6 +1600,7 @@
                     <div style="font-size:13px;font-weight:700;">
                         ${escapeHtml(task.name)}
                         <span style="margin-left:8px;padding:2px 8px;border-radius:999px;font-size:11px;${task.enabled ? 'background:rgba(16,185,129,.16);color:#6ee7b7;border:1px solid rgba(16,185,129,.28);' : 'background:rgba(148,163,184,.16);color:#cbd5e1;border:1px solid rgba(148,163,184,.28);'}">${task.enabled ? '启用' : '停用'}</span>
+                        ${task.saveOnly ? '<span style="margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;background:rgba(251,191,36,.14);color:#fbbf24;border:1px solid rgba(251,191,36,.32);">仅保存 · 不生成 STRM</span>' : ''}
                     </div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <button type="button" data-mh-action="edit" data-task-id="${escapeHtml(task.id)}" style="padding:4px 10px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;">编辑</button>
@@ -1573,8 +1609,8 @@
                     </div>
                 </div>
                 <div style="margin-top:8px;font-size:12px;line-height:1.6;color:#cbd5e1;">
-                    <div>地址：${escapeHtml(task.webhookUrl)}</div>
-                    <div>路径：${escapeHtml(task.savepath)} | 延时：${Number(task.delaySeconds || 0)} 秒</div>
+                    <div>地址：${escapeHtml(resolvePushUrl(task))}</div>
+                    <div>路径：${escapeHtml(task.savepath)} | ${task.saveOnly ? '仅保存：不生成 STRM（忽略延时）' : `延时：${Number(task.delaySeconds || 0)} 秒`}</div>
                 </div>
                 ${isTaskEditorOpened(task.id) ? renderTaskEditor(task, 'edit') : ''}
             </div>
@@ -1605,6 +1641,7 @@
                     用途：把网页里的 magnet / torrent 推送到 115-media-hub。“请求地址”必填，“保存路径”看任务类型（普通监控任务填其扫描路径内的目录，接收夹任务可留空）；“延迟”可选，“名称”只用于脚本内识别。签名密钥只有一个：填后台「参数配置 → 后台安全管理」里的 Webhook 签名密钥，全部任务共用同一把。
                     <br>关系：请求地址里的 /webhook/任务名 决定绑定哪条任务。绑定普通监控任务时，保存路径是磁力离线到 115 的目标目录，要落在该任务的扫描路径内，导入完成后才会自动刷新并生成 strm。
                     <br>绑定接收夹任务时，保存路径填接收夹本身或它的子目录（留空即接收夹）。接收夹是分类前的中转文件夹，也是新增的可选便捷入口：先统一落这里，下载完成后自动识别是电影还是电视剧，再按接收夹自己的整理选项重命名并搬到同一个网盘的目标文件夹，所以不用每次保存前先挑分类目录；不用它也能照旧绑定分类监控任务、把保存路径填到那个任务的目录。
+                    <br>“仅保存”模式：不需要监控文件夹——勾选“仅保存”后提交地址自动改走 /webhook/save，磁力只离线到 115 的目标保存目录（保存路径必填），下载完成后标记完成，不刷新监控、不生成 STRM；请求地址照旧填形如 http://地址:端口/webhook/任意名 的完整地址即可。
                 </div>
 
                 <div style="margin-top:12px;padding:12px;border-radius:10px;border:1px solid #334155;background:#0b1220;">
@@ -1822,6 +1859,7 @@
                 currentHostname,
                 getTasks: () => tasks,
                 normalizeTaskList,
+                resolvePushUrl,
                 validateManagerTask,
                 gmRequestSupported,
                 fetchArrayBuffer,

@@ -149,13 +149,18 @@ def find_existing_resource_job(
     resource: Dict[str, Any],
     savepath: str,
     inbox_task_name: str = "",
+    target_provider: str = "",
 ) -> Dict[str, Any]:
     """按 savepath（+ 可选的接收夹归属）找同链接的已有导入任务。
 
     传入 ``inbox_task_name`` 时只在这个接收夹的导入记录里查重：同一个分享链接导入
     到不同网盘的同名目录时，两边各自算独立记录，不会互相误判「已有导入」。
+
+    ``target_provider`` 区分「同盘保存」与「跨盘保存」：夸克分享直存夸克和跨盘存到
+    115 即使 savepath 同名也是两件事，只在同一目标网盘范围内查重。
     """
     ensure_db()
+    wanted_target = str(target_provider or "").strip().lower()
     with db_connection() as conn:
         cursor = conn.cursor()
         normalized_savepath = normalize_relative_path(savepath)
@@ -176,6 +181,10 @@ def find_existing_resource_job(
         rows = cursor.fetchall()
     for row in rows:
         job = serialize_resource_job_row(row)
+        job_extra = job.get("extra") if isinstance(job.get("extra"), dict) else {}
+        job_target = str(job_extra.get("cross_copy_target_provider", "") or "").strip().lower()
+        if job_target != wanted_target:
+            continue
         if link_url and str(job.get("link_url", "") or "").strip() == link_url:
             return job
         if message_url and str(job.get("message_url", "") or "").strip() == message_url:
@@ -446,6 +455,9 @@ def _submitted_awaits_landing(extra_json_value: Any) -> bool:
 
     ``share_landing.supported=False``（115 这类同步网盘）表示这条链路根本没走等待，
     ``submitted`` 仍是旧含义，照旧恢复。
+
+    跨盘保存（``extra_json.cross_copy_job_ids`` 非空）的 ``submitted`` 要等跨盘复制
+    收口后由 ``cross_copy_jobs`` 统一回写，这里同样不能提前改成完成。
     """
     data: Any = extra_json_value
     if isinstance(extra_json_value, str):
@@ -458,6 +470,9 @@ def _submitted_awaits_landing(extra_json_value: Any) -> bool:
             return False
     if not isinstance(data, dict):
         return False
+    cross_copy_ids = data.get("cross_copy_job_ids")
+    if isinstance(cross_copy_ids, list) and any(str(item or "").strip() for item in cross_copy_ids):
+        return True
     landing = data.get("share_landing")
     if not isinstance(landing, dict):
         return False

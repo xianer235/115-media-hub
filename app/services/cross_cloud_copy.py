@@ -101,6 +101,28 @@ def _clamp_parallel_workers(raw: Any) -> int:
 DOWNLOAD_PARALLEL_WORKERS = _clamp_parallel_workers(
     os.environ.get("CROSS_COPY_DOWNLOAD_PARALLEL", "3") or 3
 )
+
+
+def resolve_configured_download_parallel(cfg: Any = None) -> int:
+    """优先读设置页的 cross_copy_download_parallel（1~8），缺省/非法时回退环境变量。"""
+    if isinstance(cfg, dict):
+        raw = cfg.get("cross_copy_download_parallel")
+        if raw is not None and str(raw).strip() != "":
+            try:
+                value = int(float(str(raw).strip()))
+            except (TypeError, ValueError, OverflowError):
+                value = 0
+            if 1 <= value <= 8:
+                return value
+    fallback_raw = os.environ.get("CROSS_COPY_DOWNLOAD_PARALLEL", "") or DOWNLOAD_PARALLEL_WORKERS
+    return _clamp_parallel_workers(fallback_raw)
+
+
+def apply_runtime_config(cfg: Any = None) -> int:
+    """刷新单任务下载并发数（设置保存 / 启动时调用，对之后启动的下载立即生效）。"""
+    global DOWNLOAD_PARALLEL_WORKERS
+    DOWNLOAD_PARALLEL_WORKERS = resolve_configured_download_parallel(cfg)
+    return DOWNLOAD_PARALLEL_WORKERS
 # 下载失败（直链过期/断流）换链重试
 DOWNLOAD_MAX_RETRIES = 3
 DOWNLOAD_RETRY_BASE_SECONDS = 1.5

@@ -105,5 +105,6 @@ def get_all_capabilities(cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str,
                 "supports_move": p.supports_move,
                 "supports_copy": p.supports_copy,
                 "supports_delete": p.supports_delete,
+                "supports_upload": p.supports_upload,
             })
         return result

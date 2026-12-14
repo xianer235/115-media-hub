@@ -99,10 +99,21 @@ def _format_offline_bytes(value: Any) -> str:
     return f"{size}B"
 
 
-def _offline_progress_detail(status: int, percent: float, size: int, task: Dict[str, Any]) -> str:
+def _offline_progress_detail(
+    status: int,
+    percent: float,
+    size: int,
+    task: Dict[str, Any],
+    *,
+    save_only: bool = False,
+) -> str:
     percent_text = f"{max(0.0, min(100.0, percent)):.0f}%"
     if status == 2:
-        return "115 离线下载已完成，正在触发文件夹监控"
+        return (
+            "115 离线下载已完成（仅保存，不生成 STRM）"
+            if save_only
+            else "115 离线下载已完成，正在触发文件夹监控"
+        )
     if status == -1:
         return f"115 离线任务失败（{str(task.get('name') or '未知任务').strip()}）"
     if status == 1:
@@ -121,12 +132,14 @@ def _list_pending_offline_jobs_for_watch() -> List[Dict[str, Any]]:
             continue
         if not is_resource_offline_link_type(job.get("link_type", "")):
             continue
-        if not job.get("auto_refresh"):
-            continue
         extra = job.get("extra") if isinstance(job.get("extra"), dict) else {}
-        has_monitor = bool(str(job.get("monitor_task_name", "") or "").strip())
-        if not has_monitor and not bool(extra.get("quick_import_inbox")):
-            continue
+        save_only = bool(extra.get("save_only"))
+        if not save_only:
+            if not job.get("auto_refresh"):
+                continue
+            has_monitor = bool(str(job.get("monitor_task_name", "") or "").strip())
+            if not has_monitor and not bool(extra.get("quick_import_inbox")):
+                continue
         if str(job.get("last_triggered_at", "") or "").strip():
             continue
         if extra.get("offline_skip_wait"):
@@ -180,6 +193,7 @@ async def _apply_offline_task_state(job: Dict[str, Any], task: Dict[str, Any]) -
     percent = float(task.get("percent", 0) or 0)
     size = max(0, int(task.get("size", 0) or 0))
     extra = job.get("extra") if isinstance(job.get("extra"), dict) else {}
+    save_only = bool(extra.get("save_only"))
 
     if status == 2:
         _offline_progress_write_state.pop(job_id, None)
@@ -191,6 +205,24 @@ async def _apply_offline_task_state(job: Dict[str, Any], task: Dict[str, Any]) -
                 "offline_total": size,
             }
         )
+        if save_only:
+            # 仅保存：不绑定监控任务，也不生成 STRM；离线完成即收口，不再触发刷新。
+            update_resource_job(
+                job_id,
+                extra_json=safe_json_dumps(extra),
+                status="completed",
+                status_detail="115 离线下载已完成（仅保存，不生成 STRM）",
+                last_triggered_at=now_text(),
+                finished_at=now_text(),
+            )
+            if resource_id > 0:
+                try:
+                    with db_connection() as conn:
+                        update_resource_item_status(conn, resource_id, "completed")
+                        conn.commit()
+                except Exception:
+                    logging.warning("failed to mark save-only resource item completed: resource=%s", resource_id)
+            return
         completion_detail = (
             "115 离线下载已完成，正在触发接收夹整理"
             if bool(extra.get("quick_import_inbox"))
@@ -259,7 +291,7 @@ async def _apply_offline_task_state(job: Dict[str, Any], task: Dict[str, Any]) -
         _mark_resource_job_failed(
             job_id,
             resource_id,
-            _offline_progress_detail(status, percent, size, task),
+            _offline_progress_detail(status, percent, size, task, save_only=save_only),
         )
         return
 
@@ -282,7 +314,7 @@ async def _apply_offline_task_state(job: Dict[str, Any], task: Dict[str, Any]) -
     update_resource_job(
         job_id,
         extra_json=safe_json_dumps(extra),
-        status_detail=_offline_progress_detail(status, percent, size, task),
+        status_detail=_offline_progress_detail(status, percent, size, task, save_only=save_only),
     )
 
 
@@ -716,6 +748,20 @@ async def cancel_resource_job(job_id: int, reason: str = "manual") -> Dict[str, 
     if str(reason or "").strip() and str(reason).strip().lower() != "manual":
         detail += f"（{reason}）"
     _mark_resource_job_failed(job_id, resource_id, detail)
+    # 跨盘保存任务：取消导入时一并取消还没跑完的跨盘复制任务，别让后台继续搬文件。
+    job_extra = job.get("extra") if isinstance(job.get("extra"), dict) else {}
+    cross_copy_ids = job_extra.get("cross_copy_job_ids") if isinstance(job_extra.get("cross_copy_job_ids"), list) else []
+    if cross_copy_ids:
+        try:
+            from . import cross_copy_jobs as cross_copy_jobs_service
+
+            for cc_job_id in cross_copy_ids:
+                try:
+                    cross_copy_jobs_service.cancel_cross_copy_job(int(cc_job_id))
+                except Exception:
+                    continue
+        except Exception:
+            logging.warning("failed to cancel linked cross-copy jobs for resource job %s", job_id)
     return {"ok": True, "status": "cancelled", "running": running_now}
 
 
@@ -755,6 +801,8 @@ async def retry_resource_job(job_id: int, reason: str = "manual") -> Dict[str, A
         "source_url",
         "source_resource_title",
         "source_page_title",
+        "cross_copy_target_provider",
+        "cross_copy_target_label",
     ):
         value = str(job_extra.get(key, "") or "").strip()
         if value:
@@ -947,6 +995,165 @@ async def schedule_resource_job_refresh(job_id: int) -> None:
             resource_refresh_pending.discard(job_id)
 
 
+async def _run_resource_cross_copy_save(
+    *,
+    job: Dict[str, Any],
+    job_id: int,
+    resource_id: int,
+    resource: Dict[str, Any],
+    share_provider: Any,
+    provider_cookie: str,
+    share_url: str,
+    receive_code: str,
+    job_extra: Dict[str, Any],
+    job_selection: Dict[str, Any],
+    target_provider: Any,
+    target_cookie: str,
+    folder_id: str,
+    target_label: str,
+    ensure_not_cancelled: Any = None,
+) -> None:
+    """夸克分享跨盘保存：先转存到夸克中转目录，再创建跨盘复制任务搬到目标网盘。
+
+    中转目录按资源任务单独建（``跨盘中转/资源转存-<job_id>``），不与订阅补源共用，
+    这样用户勾了哪些条目就只转存哪些，复制完由跨盘任务删掉对应中转副本。
+    资源任务本身先落 ``submitted``，等全部跨盘复制任务结束后由 ``cross_copy_jobs``
+    统一回写完成 / 失败。
+    """
+    from . import cross_copy_jobs as cross_copy_jobs_service
+    from . import subscription_cross_copy as subscription_cross_copy_service
+
+    source_label = str(getattr(share_provider, "label", "") or share_provider.name).strip()
+    if str(getattr(share_provider, "name", "") or "").strip().lower() != "quark":
+        raise RuntimeError(f"{source_label} 分享暂不支持跨盘保存")
+    savepath = str(job.get("savepath", "") or "").strip()
+    selected_entries = [
+        entry
+        for entry in (job_selection.get("selected_entries") or [])
+        if isinstance(entry, dict)
+        and str(entry.get("id", "") or "").strip()
+        and str(entry.get("name", "") or "").strip()
+    ]
+    staging_rel_path = f"{subscription_cross_copy_service.CROSS_COPY_STAGING_ROOT}/资源转存-{job_id}"
+    if callable(ensure_not_cancelled):
+        ensure_not_cancelled("中转转存前")
+
+    try:
+        staged = await asyncio.to_thread(
+            subscription_cross_copy_service._stage_share_to_quark,
+            share_provider,
+            provider_cookie,
+            share_url,
+            receive_code,
+            staging_rel_path,
+            share_payload=None,
+            selected_entries=selected_entries or None,
+        )
+    except Exception as exc:  # noqa: BLE001 - 统一翻成用户能懂的失败原因
+        raise RuntimeError(f"{source_label}中转转存失败：{exc}") from exc
+
+    if callable(ensure_not_cancelled):
+        ensure_not_cancelled("中转转存后")
+
+    staged_items: List[Dict[str, Any]] = []
+    if isinstance(staged, dict):
+        for key in ("folders", "files"):
+            for item in staged.get(key) or []:
+                if (
+                    isinstance(item, dict)
+                    and str(item.get("id", "") or "").strip()
+                    and str(item.get("name", "") or "").strip()
+                ):
+                    staged_items.append(item)
+    if not staged_items:
+        raise RuntimeError(f"转存到{source_label}中转后没有可复制的条目")
+
+    title_base = str(job.get("title", "") or resource.get("title", "") or "").strip() or f"资源导入 #{job_id}"
+    cross_copy_ids: List[int] = []
+    for item in staged_items:
+        name = str(item.get("name", "") or "").strip()
+        is_dir = bool(item.get("is_dir", False))
+        try:
+            size = max(0, int(item.get("size", 0) or 0))
+        except (TypeError, ValueError):
+            size = 0
+        try:
+            cc_job_id = cross_copy_jobs_service.create_cross_copy_job(
+                title=f"{title_base} / {name}" if len(staged_items) > 1 else title_base,
+                source_provider=share_provider.name,
+                target_provider=target_provider.name,
+                source_file_id=str(item.get("id", "") or "").strip(),
+                target_dir_id=str(folder_id or "").strip(),
+                target_savepath=savepath,
+                source_path=f"/{staging_rel_path}/{name}",
+                filename=name,
+                file_size=size,
+                source_mode="save_first",
+                source_share_url=share_url,
+                origin="resource_share",
+                origin_ref=f"resource:{job_id}",
+                source_is_dir=is_dir,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"创建跨盘复制任务失败：{exc}") from exc
+        cross_copy_ids.append(cc_job_id)
+
+    monitor_task_name = str(job.get("monitor_task_name", "") or "").strip()
+    quick_import_inbox = bool(job_extra.get("quick_import_inbox"))
+    ids_text = "、".join(f"#{item}" for item in cross_copy_ids[:5])
+    if len(cross_copy_ids) > 5:
+        ids_text += f" 等 {len(cross_copy_ids)} 个"
+    detail = f"已转存到{source_label}中转，正在跨盘复制到{target_label}（跨盘复制任务 {ids_text}）"
+    if monitor_task_name:
+        detail += f"；复制完成后触发监控任务（{monitor_task_name}）"
+    elif quick_import_inbox:
+        detail += "；复制完成后自动整理接收夹"
+    else:
+        detail += "；未纳入文件夹监控，不会自动生成 STRM"
+
+    merged_extra = merge_json_object(
+        job_extra if isinstance(job_extra, dict) else {},
+        {
+            "cross_copy_target_provider": target_provider.name,
+            "cross_copy_target_label": target_label,
+            "cross_copy_job_ids": cross_copy_ids,
+            "cross_copy_staging_path": staging_rel_path,
+            "cross_copy_staging_folder_id": str((staged or {}).get("folder_id", "") or ""),
+        },
+    )
+    update_resource_job(
+        job_id,
+        status="submitted",
+        status_detail=detail,
+        extra_json=safe_json_dumps(merged_extra),
+        response_json=safe_json_dumps(
+            {
+                "cross_copy": True,
+                "target_provider": target_provider.name,
+                "staging_path": staging_rel_path,
+                "cross_copy_job_ids": cross_copy_ids,
+                "items": [
+                    {
+                        "id": str(item.get("id", "") or ""),
+                        "name": str(item.get("name", "") or ""),
+                        "is_dir": bool(item.get("is_dir", False)),
+                    }
+                    for item in staged_items
+                ],
+                "skipped": (staged or {}).get("skipped", []) if isinstance(staged, dict) else [],
+            }
+        ),
+    )
+    if resource_id > 0:
+        with db_connection() as conn:
+            update_resource_item_status(conn, resource_id, "submitted")
+            conn.commit()
+    # 先把资源任务落到 submitted 并写好跨盘任务清单，再入队执行：
+    # 否则第一个跨盘任务可能在我们写状态前就跑完，回写时看不到 submitted 而跳过。
+    for cc_job_id in cross_copy_ids:
+        cross_copy_jobs_service.submit_cross_copy_job(cc_job_id)
+
+
 async def run_resource_job(job_id: int) -> None:
     with resource_job_lock:
         if job_id in resource_job_running:
@@ -982,12 +1189,37 @@ async def run_resource_job(job_id: int) -> None:
         provider_cookie = ""
         provider_label = "115"
         mp = None  # provider instance for offline tasks
+        cross_copy_target = None
+        cross_copy_target_cookie = ""
+        initial_extra = safe_json_loads(job.get("extra_json"), {})
         if is_share_receive_link:
             provider_label = str(getattr(share_provider, "label", "") or share_provider.name).strip()
             enabled_map = cfg.get("provider_enabled", {}) if isinstance(cfg.get("provider_enabled", {}), dict) else {}
             if not bool(enabled_map.get(share_provider.name, share_provider.name in ("115", "quark"))):
                 raise RuntimeError(f"{provider_label} 未启用")
             provider_cookie = share_provider.get_cookie(cfg)
+            cross_copy_target_name = str(
+                (initial_extra if isinstance(initial_extra, dict) else {}).get("cross_copy_target_provider", "") or ""
+            ).strip().lower()
+            if cross_copy_target_name and cross_copy_target_name != share_provider.name:
+                if share_provider.name != "quark":
+                    raise RuntimeError(f"{provider_label} 分享暂不支持跨盘保存")
+                cross_copy_target = get_provider_or_none(cross_copy_target_name)
+                if cross_copy_target is None:
+                    raise RuntimeError("目标网盘不存在")
+                if not bool(getattr(cross_copy_target, "supports_upload", False)):
+                    raise RuntimeError(
+                        f"{getattr(cross_copy_target, 'label', cross_copy_target_name) or '目标网盘'} 暂不支持作为跨盘保存目标"
+                    )
+                if not bool(enabled_map.get(cross_copy_target.name, cross_copy_target.name in ("115", "quark"))):
+                    raise RuntimeError(
+                        f"{getattr(cross_copy_target, 'label', cross_copy_target.name) or cross_copy_target.name} 未启用"
+                    )
+                cross_copy_target_cookie = cross_copy_target.get_cookie(cfg)
+                if not cross_copy_target_cookie:
+                    raise RuntimeError(
+                        f"请先在参数配置中填写 {getattr(cross_copy_target, 'label', cross_copy_target.name) or cross_copy_target.name} 认证信息"
+                    )
         elif is_offline_link:
             mp = _get_resource_offline_provider(job, cfg)
             provider_cookie = mp.get_cookie(cfg)
@@ -997,12 +1229,17 @@ async def run_resource_job(job_id: int) -> None:
         if not provider_cookie and not is_share_receive_link:
             raise RuntimeError(f"请先在参数配置中填写 {provider_label} 认证信息")
 
+        folder_resolve_label = (
+            str(getattr(cross_copy_target, "label", "") or cross_copy_target.name).strip()
+            if cross_copy_target is not None
+            else provider_label
+        )
         folder_id = str(job.get("folder_id", "") or "").strip()
         if not folder_id or folder_id == "0":
             update_resource_job(
                 job_id,
                 status="running",
-                status_detail=f"正在解析{provider_label}保存路径",
+                status_detail=f"正在解析{folder_resolve_label}保存路径",
                 started_at=now_text(),
             )
             try:
@@ -1011,6 +1248,15 @@ async def run_resource_job(job_id: int) -> None:
                         asyncio.to_thread(
                             mp.resolve_folder_id_by_path,
                             provider_cookie,
+                            str(job.get("savepath", "") or "").strip(),
+                        ),
+                        timeout=min(import_timeout_seconds, 60),
+                    )
+                elif cross_copy_target is not None:
+                    folder_id = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            cross_copy_target.resolve_folder_id_by_path,
+                            cross_copy_target_cookie,
                             str(job.get("savepath", "") or "").strip(),
                         ),
                         timeout=min(import_timeout_seconds, 60),
@@ -1032,10 +1278,15 @@ async def run_resource_job(job_id: int) -> None:
             job["folder_id"] = folder_id
             update_resource_job(job_id, folder_id=folder_id)
 
+        submit_detail = (
+            f"正在转存到 {provider_label} 中转，随后复制到 {folder_resolve_label}"
+            if cross_copy_target is not None
+            else f"正在提交到 {provider_label}"
+        )
         update_resource_job(
             job_id,
             status="running",
-            status_detail=f"正在提交到 {provider_label}",
+            status_detail=submit_detail,
             started_at=now_text(),
         )
         if resource_id > 0:
@@ -1043,6 +1294,34 @@ async def run_resource_job(job_id: int) -> None:
                 update_resource_item_status(conn, resource_id, "importing")
                 conn.commit()
         ensure_not_cancelled("提交前")
+
+        if cross_copy_target is not None:
+            cross_copy_extra = initial_extra if isinstance(initial_extra, dict) else {}
+            cross_copy_receive_code = normalize_receive_code(
+                str(job_snapshot.get("receive_code", "") or cross_copy_extra.get("receive_code", "")).strip()
+            )
+            cross_copy_share_url = apply_share_receive_code_to_url(
+                str(job.get("link_url", "")).strip(),
+                cross_copy_receive_code,
+            )
+            await _run_resource_cross_copy_save(
+                job=job,
+                job_id=job_id,
+                resource_id=resource_id,
+                resource=resource or {},
+                share_provider=share_provider,
+                provider_cookie=provider_cookie,
+                share_url=cross_copy_share_url,
+                receive_code=cross_copy_receive_code,
+                job_extra=cross_copy_extra,
+                job_selection=normalize_share_selection_meta(cross_copy_extra),
+                target_provider=cross_copy_target,
+                target_cookie=cross_copy_target_cookie,
+                folder_id=folder_id,
+                target_label=folder_resolve_label,
+                ensure_not_cancelled=ensure_not_cancelled,
+            )
+            return
 
         duplicate_offline = False
         if is_offline_link:
@@ -1172,6 +1451,7 @@ async def run_resource_job(job_id: int) -> None:
             auto_refresh_enabled = bool(job.get("auto_refresh"))
             job_extra = job.get("extra") if isinstance(job.get("extra"), dict) else {}
             quick_import_inbox = bool(job_extra.get("quick_import_inbox"))
+            save_only = bool(job_extra.get("save_only"))
             if monitor_task_name:
                 delay_seconds = max(0, int(job.get("refresh_delay_seconds", 0) or 0))
                 if is_offline_link and duplicate_offline:
@@ -1195,10 +1475,23 @@ async def run_resource_job(job_id: int) -> None:
                 else:
                     import_text = "保存到接收夹：待手动整理分发"
                 detail = f"{detail}；{import_text}"
+            elif save_only:
+                if is_offline_link and duplicate_offline:
+                    save_text = "115 已有相同离线任务，不重复提交（仅保存，不生成 STRM）"
+                elif is_offline_link:
+                    save_text = "仅保存到 115：离线完成后标记完成，不刷新监控、不生成 STRM"
+                else:
+                    save_text = "仅保存：不刷新监控、不生成 STRM"
+                detail = f"{detail}；{save_text}"
             else:
                 detail = f"{detail}；未纳入文件夹监控，不会自动生成 STRM"
 
-            next_status = "submitted" if monitor_task_name or quick_import_inbox else "completed"
+            if monitor_task_name or quick_import_inbox:
+                next_status = "submitted"
+            elif save_only:
+                next_status = "completed" if (not is_offline_link or duplicate_offline) else "submitted"
+            else:
+                next_status = "completed"
 
         update_fields = {
             "status": next_status,
@@ -1271,6 +1564,13 @@ async def run_resource_job(job_id: int) -> None:
                 submit_background(poll_offline_resource_jobs_once, label="offline-watch-kick")
             else:
                 submit_background(schedule_resource_job_refresh, job_id, label="resource-auto-refresh")
+        elif (
+            is_offline_link
+            and not duplicate_offline
+            and bool(job_extra_for_trigger.get("save_only"))
+        ):
+            # 仅保存：离线任务提交后立即催一次轮询，完成后由离线观察收口。
+            submit_background(poll_offline_resource_jobs_once, label="offline-watch-kick")
     except ResourceJobCancelledError:
         pass
     except Exception as exc:

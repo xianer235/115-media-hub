@@ -1,6 +1,25 @@
 # Changelog
 
-All notable changes to this project will be documented in this file. The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to this project will be documented in this file. The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+
+## [0.16.24] - 2026-12-15
+
+### 设置页：密钥能看了，跨盘并发能调了
+
+- 设置页的密钥输入框统一成密码态，旁边带**显示 / 隐藏 / 复制**按钮；已保存的密钥通过 `GET /settings/secret/{key}` 按白名单读取。管理密码、PanSou token 不可回显（返回 403），管理密码只可重设；影视库密码按 `library_id` 读取。`/get_settings` 仍然不回填敏感值。
+- 设置页顶部新增「有未保存的修改」提示，保存后消失。
+- 「系统与存储 → 跨盘复制并发」新增两项可调配置：全局同时运行的跨盘任务数 `cross_copy_max_concurrent`（默认 **3**，1–8），单任务并行下载分段数 `cross_copy_download_parallel`（默认 **4**，1–8）。保存后立即生效并补派发排队任务；调小不会打断正在运行的任务，老配置缺键时回退环境变量。
+
+### 油猴脚本 2.8.0：「仅保存」模式
+
+- 任务编辑器新增「仅保存」勾选。勾选后提交自动改走 `POST /webhook/save`，**不需要设置监控文件夹**，`savepath` 必填，忽略延迟；后台标记 `extra.save_only=1`，离线完成后直接结束，不触发监控刷新、不生成 STRM。
+- 普通 Webhook 的鉴权与签名规则保持一致；脚本任务列表与卡片上显示「仅保存 · 不生成 STRM」。
+
+### 资源中心：夸克分享可以跨盘保存到 115
+
+- 导入弹窗新增「保存到网盘」选择器。选 115 后，保存目录、目录预览、监控任务匹配、接收夹匹配、查重都按目标网盘（115）走；源分享的提取码与 Cookie 仍按源网盘（夸克）校验。首期只支持**夸克分享 → 115**，其他源盘会明确提示暂不支持跨盘保存。
+- 后台流程：按勾选清单把资源转存到夸克中转 `云下载/跨盘中转/资源转存-<job_id>` → 创建 `origin=resource_share` 的跨盘复制任务 → 全部收口后回写资源任务。成功后按 `cross_copy_delete_source_after` 删除中转副本与空中转文件夹；命中接收夹时登记快捷导入；有文件失败时保留状态并提示去「任务中心 → 跨盘复制」重试。
+- 资源任务先落 `submitted` 并记录关联跨盘任务 id，再逐个入队，避免第一个任务提前收口时看不到等待记录；取消资源任务会联动取消关联跨盘任务；重试透传目标网盘；同盘/跨盘查重按目标网盘区分；跨盘任务页来源显示「资源转存」。
 
 ## [0.16.23] - 2026-12-07
 

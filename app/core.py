@@ -685,6 +685,13 @@ RESOURCE_SHARE_LANDING_TIMEOUT_SECONDS = max(
 )
 # 夸克中转目录里补源副本的默认保留天数（0 = 不自动清理）
 DEFAULT_CROSS_COPY_STAGING_RETENTION_DAYS = 7
+# 跨盘复制并发（设置页可调，范围 1~8，保存即生效）：
+# - cross_copy_max_concurrent：全局同时运行的跨盘复制任务数，默认 3（原 2 略上调）
+# - cross_copy_download_parallel：单个任务内并行下载的分段数，默认 4（原 3 略上调）
+# 上传侧仍是单线程顺序分片，调太高只会互相抢带宽 / 触发取链限流。
+CROSS_COPY_MAX_CONCURRENT_DEFAULT = 3
+CROSS_COPY_DOWNLOAD_PARALLEL_DEFAULT = 4
+CROSS_COPY_CONCURRENCY_HARD_LIMIT = 8
 RESOURCE_JOB_STALE_RECOVER_SECONDS = max(
     30,
     min(7 * 24 * 3600, int(os.environ.get("RESOURCE_JOB_STALE_RECOVER_SECONDS", 300) or 300)),
@@ -951,6 +958,8 @@ _SETTINGS_CONFIG_KEY_ORDER_AFTER_AUTH: Tuple[str, ...] = (
     "notify_push_enabled",
     "notify_monitor_enabled",
     "notify_channel",
+    "cross_copy_max_concurrent",
+    "cross_copy_download_parallel",
     "notify_wecom_webhook",
     "notify_wecom_app_corp_id",
     "notify_wecom_app_agent_id",
@@ -1111,6 +1120,9 @@ def default_config() -> Dict[str, Any]:
         # 夸克中转目录（云下载/跨盘中转）里补源副本的保留天数：0 = 不自动清理。
         # 成功复制会自动删源文件，取消/失败为续传保留，超期由定时任务兜底清理。
         "cross_copy_staging_retention_days": 7,
+        # 跨盘复制并发：全局同时运行的任务数 / 单任务内并行下载分段数（1~8，保存即生效）
+        "cross_copy_max_concurrent": CROSS_COPY_MAX_CONCURRENT_DEFAULT,
+        "cross_copy_download_parallel": CROSS_COPY_DOWNLOAD_PARALLEL_DEFAULT,
         "scraper_noise_phrases": [],
         "scraper_standalone_noise_words": [],
     }
@@ -3108,6 +3120,31 @@ def _normalize_cross_copy_staging_retention_config(merged: Dict[str, Any]) -> No
     )
 
 
+def clamp_cross_copy_concurrency(value: Any, default: int) -> int:
+    """跨盘复制并发数归一化：空白 / 非数字回落默认，数字夹到 1~8。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return int(default)
+    try:
+        number = int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+    return max(1, min(CROSS_COPY_CONCURRENCY_HARD_LIMIT, number))
+
+
+def _normalize_cross_copy_concurrency_config(merged: Dict[str, Any], raw_cfg: Dict[str, Any]) -> None:
+    """两个并发项：显式配置优先；老配置缺键时读环境变量一次，避免升级后 env 失效。"""
+    specs = (
+        ("cross_copy_max_concurrent", CROSS_COPY_MAX_CONCURRENT_DEFAULT, "CROSS_COPY_MAX_CONCURRENT"),
+        ("cross_copy_download_parallel", CROSS_COPY_DOWNLOAD_PARALLEL_DEFAULT, "CROSS_COPY_DOWNLOAD_PARALLEL"),
+    )
+    for key, default, env_name in specs:
+        if key in raw_cfg:
+            merged[key] = clamp_cross_copy_concurrency(raw_cfg.get(key), default)
+            continue
+        env_value = str(os.environ.get(env_name, "") or "").strip()
+        merged[key] = clamp_cross_copy_concurrency(env_value, default) if env_value else default
+
+
 def get_mount_prefix(cfg: Dict[str, Any], provider: str) -> str:
     provider_key = normalize_mount_provider(provider)
     if not provider_key:
@@ -3570,6 +3607,7 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     _normalize_cross_copy_temp_dir_config(merged)
     _normalize_cross_copy_notify_config(merged)
     _normalize_cross_copy_staging_retention_config(merged)
+    _normalize_cross_copy_concurrency_config(merged, raw_cfg)
     merged["cross_copy_delete_source_after"] = normalize_bool(
         merged.get("cross_copy_delete_source_after", True), default=True
     )

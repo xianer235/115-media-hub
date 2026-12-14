@@ -77,6 +77,11 @@ STATUS_CANCELLED = "cancelled"
 STATUS_SKIPPED = "skipped"
 STATUS_PAUSED = "paused"
 
+# 由「资源中心跨盘保存」产生的跨盘任务：源文件是刚转存进夸克中转的副本，
+# 复制成功后同样可以删掉源副本，不碰用户自己的原片。
+RESOURCE_SHARE_ORIGIN = "resource_share"
+TERMINAL_JOB_STATUSES = {STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED, STATUS_SKIPPED}
+
 ACTIVE_STATUSES = {STATUS_PENDING, STATUS_RUNNING}
 
 # 已结束的状态：这些任务不会再被调度，记录可以删。
@@ -112,6 +117,42 @@ def _resolve_max_concurrent() -> int:
 
 
 MAX_CONCURRENT_JOBS = _resolve_max_concurrent()
+
+
+def resolve_configured_max_concurrent(cfg: Optional[Dict[str, Any]] = None) -> int:
+    """优先读设置页的 cross_copy_max_concurrent（1~8），缺省/非法时回退环境变量。"""
+    if isinstance(cfg, dict):
+        raw = cfg.get("cross_copy_max_concurrent")
+        if raw is not None and str(raw).strip() != "":
+            try:
+                value = int(float(str(raw).strip()))
+            except (TypeError, ValueError, OverflowError):
+                value = 0
+            if 1 <= value <= MAX_CONCURRENT_HARD_LIMIT:
+                return value
+    return _resolve_max_concurrent()
+
+
+def apply_cross_copy_runtime_config(cfg: Optional[Dict[str, Any]] = None) -> int:
+    """按当前配置刷新并发上限并立刻补派发排队任务（设置保存 / 启动时调用）。
+
+    并发调大后原来排队的任务能马上拿到多出来的名额；调小不打断正在跑的任务，
+    只影响之后的名额判断。
+    """
+    global MAX_CONCURRENT_JOBS
+    payload = cfg if isinstance(cfg, dict) else get_config()
+    resolved = resolve_configured_max_concurrent(payload)
+    with _sched_lock:
+        MAX_CONCURRENT_JOBS = resolved
+    try:
+        xcc.apply_runtime_config(payload)
+    except Exception:  # noqa: BLE001 - 下载并发同步失败不影响任务调度
+        logger.exception("apply cross-cloud download parallel config failed")
+    try:
+        _schedule()
+    except Exception:  # noqa: BLE001
+        logger.exception("reschedule after runtime config update failed")
+    return resolved
 
 # 排队状态（进程内）：_queued 是按入队顺序等待的任务，_active 是已经占住名额的。
 # 用 threading.Lock 而不是 asyncio 原语：submit 可能从线程池里调用
@@ -547,6 +588,12 @@ def _finalize_cancelled(job_id: int, detail: str, resume_state: Optional[Dict[st
         finished_at=now_text(),
     )
     _clear_job_progress(job_id)
+    try:
+        cancelled_job = get_cross_copy_job(job_id)
+        if cancelled_job:
+            _maybe_sync_resource_share_job(cancelled_job)
+    except Exception:  # noqa: BLE001 - 回写失败不能影响取消收口
+        logger.info("cross-copy cancel resource share sync skipped (job=%s)", job_id)
 
 
 def retry_cross_copy_job(job_id: int) -> Dict[str, Any]:
@@ -955,16 +1002,22 @@ async def run_cross_copy_job(job_id: int) -> None:
         result_status = str(getattr(result, "status", "") or "uploaded")
 
         # 复制成功后按配置清理「订阅补源自己转存的中转副本」。
-        # 只认 origin=subscription：手动复制的源文件是用户自己网盘里的原片，
-        # 绝不能删（删了就是数据丢失）。文件夹任务一律不删源（这次只做复制）。
+        # 只认 origin=subscription（以及资源中心跨盘保存的 resource_share）：
+        # 手动复制的源文件是用户自己网盘里的原片，绝不能删（删了就是数据丢失）。
         job_origin = str(job.get("origin", "") or "").strip().lower()
         delete_source_after = bool(cfg.get("cross_copy_delete_source_after", True))
-        if (
-            job_origin == "subscription"
-            and not _job_source_is_dir(job)
-            and result_status in ("rapid", "uploaded")
-            and delete_source_after
-        ):
+        if job_origin == "subscription":
+            cleanup_staged_source = (
+                not _job_source_is_dir(job) and result_status in ("rapid", "uploaded")
+            )
+        elif job_origin == RESOURCE_SHARE_ORIGIN:
+            # 资源转存的中转副本可丢弃：目标已有同名文件被跳过（skipped）时也能删
+            cleanup_staged_source = (
+                not _job_source_is_dir(job) and result_status in ("rapid", "uploaded", "skipped")
+            )
+        else:
+            cleanup_staged_source = False
+        if cleanup_staged_source and delete_source_after:
             try:
                 _delete_source_file(source_provider, source_cookie, str(job.get("source_file_id", "") or ""))
             except Exception as exc:
@@ -1021,6 +1074,7 @@ async def run_cross_copy_job(job_id: int) -> None:
         if final_status == STATUS_COMPLETED:
             _trigger_single_file_monitor_refresh(job, cfg)
         _push_cross_copy_notification(cfg, job, ok=True, message=str(getattr(result, "message", "") or ""))
+        _maybe_sync_resource_share_job(job)
     except xcc.CrossCloudCopyPaused:
         _finalize_paused(job_id, "已暂停（保留断点，可继续）", resume_state=resume_state)
     except xcc.CrossCloudCopyCancelled:
@@ -1095,6 +1149,147 @@ def _no_monitor_note(target_provider: str) -> str:
     return "（非 115 目标：不会自动生成 STRM，也不整理文件名；要整理请在「文件管理」页手动执行）"
 
 
+def _maybe_sync_resource_share_job(job: Dict[str, Any]) -> None:
+    """资源中心跨盘保存的跨盘任务收口后，回写对应资源导入任务的状态。
+
+    其他来源（订阅补源 / 手动复制）直接跳过，不产生额外读写。
+    """
+    if str(job.get("origin", "") or "").strip().lower() != RESOURCE_SHARE_ORIGIN:
+        return
+    origin_ref = str(job.get("origin_ref", "") or "").strip()
+    if not origin_ref.startswith("resource:"):
+        return
+    try:
+        _sync_resource_share_origin_job(origin_ref, get_config())
+    except Exception as exc:  # noqa: BLE001 - 回写失败不能影响跨盘任务本身
+        logger.info("resource share job sync skipped (%s): %s", origin_ref, exc)
+
+
+def _sync_resource_share_origin_job(origin_ref: str, cfg: Dict[str, Any]) -> None:
+    """同一资源导入任务创建的所有跨盘任务都结束后，回写资源任务完成 / 失败。"""
+    ensure_db()
+    with db_connection() as conn:
+        cursor = conn.execute(
+            "SELECT id, status, result_json, source_provider, target_provider FROM cross_copy_jobs WHERE origin = ? AND origin_ref = ?",
+            (RESOURCE_SHARE_ORIGIN, origin_ref),
+        )
+        rows = [sqlite_row_to_dict(row) for row in cursor.fetchall()]
+    if not rows:
+        return
+    outcomes: List[str] = []
+    for row in rows:
+        status = _normalize_status(row.get("status"))
+        if status not in TERMINAL_JOB_STATUSES:
+            return  # 还有任务在排队 / 运行 / 暂停，等最后一个收口
+        result = safe_json_loads(row.get("result_json"), {})
+        folder_status = str(result.get("status", "") or "").strip().lower() if isinstance(result, dict) else ""
+        if status in (STATUS_COMPLETED, STATUS_SKIPPED):
+            # 文件夹任务「部分完成」虽然状态是 completed，但仍有文件失败，不能算全成功
+            outcomes.append("partial" if folder_status == "partial" else "success")
+        else:
+            outcomes.append("failure")
+
+    try:
+        resource_job_id = int(origin_ref.split(":", 1)[1].strip() or 0)
+    except (IndexError, TypeError, ValueError):
+        return
+    if resource_job_id <= 0:
+        return
+
+    from ..resource_jobs import get_resource_job, update_resource_job
+    from ..resource_store import update_resource_item_status
+
+    resource_job = get_resource_job(resource_job_id, include_private=True)
+    if not resource_job:
+        return
+    current_status = str(resource_job.get("status", "") or "").strip().lower()
+    current_detail = str(resource_job.get("status_detail", "") or "").strip()
+    # 只回写仍在等跨盘复制（或上次因跨盘复制失败）的任务；用户手动取消 / 其他失败不覆盖
+    if current_status not in ("submitted", "failed"):
+        return
+    if current_status == "failed" and not current_detail.startswith("跨盘复制到"):
+        return
+
+    success_count = sum(1 for item in outcomes if item == "success")
+    partial_count = sum(1 for item in outcomes if item == "partial")
+    failure_count = len(outcomes) - success_count - partial_count
+    target_provider = str(rows[0].get("target_provider", "") or "").strip().lower()
+    target_label = _provider_label(target_provider, default="目标网盘")
+
+    if failure_count == 0 and partial_count == 0:
+        final_status = "completed"
+        detail = f"跨盘复制到{target_label}已完成（{success_count} 个复制任务）"
+    elif failure_count == 0:
+        final_status = "failed"
+        detail = (
+            f"跨盘复制到{target_label}部分完成（{partial_count} 个任务有文件失败），"
+            "可在「任务中心 → 跨盘复制」查看并重试"
+        )
+    elif success_count > 0 or partial_count > 0:
+        final_status = "failed"
+        detail = (
+            f"跨盘复制到{target_label}部分完成（成功 {success_count + partial_count}，失败 {failure_count}），"
+            "可在「任务中心 → 跨盘复制」查看并重试"
+        )
+    else:
+        final_status = "failed"
+        detail = (
+            f"跨盘复制到{target_label}失败（{failure_count} 个复制任务），"
+            "可在「任务中心 → 跨盘复制」查看原因并重试"
+        )
+
+    resource_extra = resource_job.get("extra") if isinstance(resource_job.get("extra"), dict) else {}
+    monitor_task_name = str(resource_job.get("monitor_task_name", "") or "").strip()
+    if final_status == "completed":
+        if monitor_task_name:
+            detail += f"；已触发监控任务（{monitor_task_name}）"
+        elif bool(resource_extra.get("quick_import_inbox")):
+            detail += "；已登记接收夹整理"
+        else:
+            detail += "；未纳入文件夹监控，不会自动生成 STRM"
+
+    update_resource_job(
+        resource_job_id,
+        status=final_status,
+        status_detail=detail,
+        finished_at=now_text(),
+    )
+    resource_id = max(0, int(resource_job.get("resource_id", 0) or 0))
+    if resource_id > 0:
+        with db_connection() as conn:
+            update_resource_item_status(conn, resource_id, final_status)
+            conn.commit()
+
+    if final_status == "completed":
+        # 落点在接收夹时，资源任务自己不会触发整理（文件还在夸克中转），
+        # 等全部跨盘复制完成后在这里登记一次快捷导入。
+        if bool(resource_extra.get("quick_import_inbox")):
+            inbox_task_name = str(
+                resource_job.get("inbox_task_name", "") or resource_extra.get("inbox_task_name", "") or ""
+            ).strip()
+            if inbox_task_name:
+                try:
+                    from .quick_import import notify_quick_import
+
+                    notify_quick_import(
+                        "import",
+                        source_ref=f"resource:{resource_job_id}",
+                        task_name=inbox_task_name,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.info("resource share quick import dispatch skipped: %s", exc)
+        # 中转目录里的条目都已复制并删掉，把这次任务专用的空中转文件夹也删掉
+        staging_folder_id = str(resource_extra.get("cross_copy_staging_folder_id", "") or "").strip()
+        if staging_folder_id and bool(cfg.get("cross_copy_delete_source_after", True)):
+            try:
+                source_provider = _get_provider_or_none(str(rows[0].get("source_provider", "") or "").strip())
+                source_cookie = source_provider.get_cookie(cfg) if source_provider else ""
+                if source_provider and source_cookie:
+                    _delete_source_file(source_provider, source_cookie, staging_folder_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.info("resource share staging folder cleanup failed (%s): %s", origin_ref, exc)
+
+
 def _job_source_is_dir(job: Dict[str, Any]) -> bool:
     """任务源是文件夹？（老任务没有这列时为 0，走单文件逻辑）"""
     try:
@@ -1134,6 +1329,21 @@ def _finish_folder_job(job_id: int, job: Dict[str, Any], cfg: Dict[str, Any], re
         _fail_job(job_id, message or "整个文件夹都没复制成功")
         return
 
+    # 资源中心跨盘保存的文件夹同样来自夸克中转副本：整包复制成功就删掉中转文件夹
+    # （部分成功/失败先留着，用户重试跨盘复制时还要靠它取源）。
+    if (
+        str(job.get("origin", "") or "").strip().lower() == RESOURCE_SHARE_ORIGIN
+        and result_status == "completed"
+        and bool(cfg.get("cross_copy_delete_source_after", True))
+    ):
+        try:
+            source_provider = _get_provider_or_none(str(job.get("source_provider", "") or "").strip())
+            source_cookie = source_provider.get_cookie(cfg) if source_provider else ""
+            if source_provider and source_cookie:
+                _delete_source_file(source_provider, source_cookie, str(job.get("source_file_id", "") or ""))
+        except Exception as exc:  # noqa: BLE001
+            logger.info("cross-copy folder source cleanup failed (job=%s): %s", job_id, exc)
+
     finalize_fields: Dict[str, Any] = {}
     # 整包补源也要回写「最近命中」——只是文件名解析不出集数，进度那一项不动。
     if str(job.get("origin", "") or "").strip().lower() == "subscription":
@@ -1151,6 +1361,7 @@ def _finish_folder_job(job_id: int, job: Dict[str, Any], cfg: Dict[str, Any], re
     _clear_job_progress(job_id)
     _push_cross_copy_notification(cfg, job, ok=True, message=message)
     _trigger_folder_monitor_refresh(job, cfg)
+    _maybe_sync_resource_share_job(job)
 
 
 def _trigger_folder_monitor_refresh(job: Dict[str, Any], cfg: Dict[str, Any]) -> None:
@@ -1251,6 +1462,7 @@ def _fail_job(job_id: int, message: str, resume_state: Optional[Dict[str, Any]] 
         _push_cross_copy_notification(cfg, job, ok=False, message=message)
     except Exception:  # noqa: BLE001 - 通知失败不影响任务收口
         logger.info("cross-copy failure notify skipped (job=%s)", job_id)
+    _maybe_sync_resource_share_job(job)
 
 
 def _cross_copy_notify_enabled(cfg: Dict[str, Any], job: Dict[str, Any]) -> bool:
@@ -1301,7 +1513,10 @@ def _push_cross_copy_notification(cfg: Dict[str, Any], job: Dict[str, Any], *, o
     source_label = _provider_label(str(job.get("source_provider", "") or ""), default="源网盘")
     target_label = _provider_label(str(job.get("target_provider", "") or ""), default="目标网盘")
     title = str(job.get("title", "") or job.get("filename", "") or "文件")
-    trigger_label = "订阅补源" if str(job.get("origin", "") or "").strip().lower() == "subscription" else "手动复制"
+    trigger_label = {
+        "subscription": "订阅补源",
+        RESOURCE_SHARE_ORIGIN: "资源转存",
+    }.get(str(job.get("origin", "") or "").strip().lower(), "手动复制")
     if ok:
         content = "\n".join(
             [

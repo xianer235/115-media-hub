@@ -33,6 +33,15 @@ def _get_sensitive_keys() -> List[str]:
     return _build_sensitive_setting_keys()
 
 
+# 已加密 / 内部派生、无法按明文回显的敏感 key：
+# - password 存的是登录密码哈希，回显哈希既无用又泄露信息，只能重设；
+# - pansou_token 是运行时从账号密码换取的 JWT，不是用户配置项。
+_NON_REVEALABLE_SECRET_KEYS: Tuple[str, ...] = (
+    "password",
+    "pansou_token",
+)
+
+
 def _is_blank_secret_value(value: Any) -> bool:
     if value is None:
         return True
@@ -126,3 +135,47 @@ def build_public_settings_payload(
     safe_payload["cookie_health"] = build_cookie_health_payload(source)
     _mask_media_library_secrets(safe_payload)
     return safe_payload
+
+
+class SecretNotRevealableError(PermissionError):
+    """该敏感项不能回显明文（例如已哈希存储的管理密码）。"""
+
+
+def read_sensitive_setting(
+    cfg: Dict[str, Any],
+    key: str,
+    *,
+    library_id: str = "",
+    sensitive_keys: Iterable[str] = None,
+) -> str:
+    """按字段名读取已保存的敏感配置明文（仅受鉴权的单项接口调用）。
+
+    - 只允许 ``_get_sensitive_keys()`` 里的键，或结构化的
+      ``media_library_password``（需带 ``library_id``）；
+    - ``password`` 等不可回显的键抛 ``SecretNotRevealableError``；
+    - 未知键抛 ``KeyError``，由路由层转成 404 / 403。
+    """
+    token = str(key or "").strip()
+    source = cfg if isinstance(cfg, dict) else {}
+    if token == "media_library_password":
+        libraries = source.get("media_libraries")
+        target_id = str(library_id or "").strip()
+        if not target_id or not isinstance(libraries, list):
+            raise KeyError(token)
+        target = next(
+            (
+                item
+                for item in libraries
+                if isinstance(item, dict) and str(item.get("id") or "") == target_id
+            ),
+            None,
+        )
+        if target is None:
+            raise KeyError(token)
+        return str(target.get("password") or "")
+    keys = list(sensitive_keys) if sensitive_keys is not None else _get_sensitive_keys()
+    if token not in set(keys):
+        raise KeyError(token)
+    if token in _NON_REVEALABLE_SECRET_KEYS:
+        raise SecretNotRevealableError("该项已加密存储，无法查看；如需更改请直接填写新值")
+    return str(source.get(token, "") or "")

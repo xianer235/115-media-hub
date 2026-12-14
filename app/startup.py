@@ -28,6 +28,7 @@ from .services.subscription_runs import (
 )
 from .services.scraper import requeue_scraper_jobs_on_startup
 from .services.cross_copy_jobs import (
+    apply_cross_copy_runtime_config,
     requeue_cross_copy_jobs_on_startup,
     cleanup_temp_files_on_startup,
     cross_copy_temp_cleanup_watcher,
@@ -133,6 +134,11 @@ async def startup() -> None:
     bind_ui_event_loop()
     start_background_runtime()
     ensure_db()
+    try:
+        # 设置页保存的跨盘复制并发（全局任务数 / 单任务下载并行）在重启后也要生效
+        apply_cross_copy_runtime_config(get_config())
+    except Exception:
+        logging.exception("Failed to apply cross-copy runtime concurrency config on startup")
     recover_interrupted_runs()
     try:
         if cleanup_legacy_tree_config_file():
@@ -181,10 +187,12 @@ async def startup() -> None:
     restore_runtime_logs_from_files()
 
     for job in list_resource_jobs(limit=200):
-        if job.get("status") == "submitted" and job.get("auto_refresh") and not str(job.get("last_triggered_at", "")).strip():
+        job_extra = job.get("extra") if isinstance(job.get("extra"), dict) else {}
+        save_only = bool(job_extra.get("save_only"))
+        if job.get("status") == "submitted" and (job.get("auto_refresh") or save_only) and not str(job.get("last_triggered_at", "")).strip():
             if is_resource_offline_link_type(job.get("link_type", "")):
                 submit_background(poll_offline_resource_jobs_once, label="offline-watch-recover")
-            else:
+            elif job.get("auto_refresh"):
                 submit_background(schedule_resource_job_refresh, int(job["id"]), label="resource-refresh-recover")
     submit_background(refresh_sign115_status, force_remote=False, trigger="startup", label="sign115-startup-status")
 

@@ -158,6 +158,9 @@
                     renderMediaLibraries(cfg.media_libraries || []);
                 }
                 applySensitiveConfigMeta(sensitiveMeta);
+                if (typeof applySecretFieldDecorators === 'function') {
+                    applySecretFieldDecorators();
+                }
                 const tgThreadsInput = document.getElementById('tg_channel_threads');
                 if (tgThreadsInput) {
                     const rawTgThreads = parseInt(cfg.tg_channel_threads || '', 10);

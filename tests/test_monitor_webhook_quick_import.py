@@ -361,6 +361,70 @@ class QuickImportWebhookTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.status_code, 409)
         self.assertNotIn("签名已被使用", self._json(second)["msg"])
 
+    async def _call_save(self, payload, *, cfg=None, headers=None):
+        async def fake_log(message, level="info", *args, **kwargs):
+            self.logged.append(str(message))
+
+        with mock.patch.object(monitor_routes, "get_config", return_value=cfg or _cfg(tasks=[], inbox=[])), \
+                mock.patch.object(monitor_routes, "write_monitor_log", side_effect=fake_log), \
+                mock.patch.object(monitor_routes, "submit_background") as submit:
+            response = await monitor_routes.webhook_save_only(FakeWebhookRequest(payload, headers))
+        return response, submit
+
+    async def test_save_only_webhook_creates_job_without_monitor_or_refresh(self):
+        """仅保存：没有监控任务也能用，建出的任务 auto_refresh=False 且带 save_only 标记。"""
+        response, submit = await self._call_save(
+            _magnet_payload(savepath="115/电影/自存", task_name="自存"),
+            cfg=_cfg(tasks=[], inbox=[]),
+        )
+        body = self._json(response)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(body["ok"])
+        self.assertFalse(body["auto_refresh"])
+        self.assertEqual(body["savepath"], "电影/自存")
+        self.assertEqual(body["task_name"], "")
+        job = resource_jobs.get_resource_job(body["job_id"])
+        self.assertEqual(job["monitor_task_name"], "")
+        self.assertFalse(job["auto_refresh"])
+        self.assertEqual(int(job["refresh_delay_seconds"]), 0)
+        extra = job.get("extra") or {}
+        self.assertEqual(extra.get("save_only"), 1)
+        self.assertEqual(extra.get("webhook_target"), "save_only")
+        self.assertEqual(extra.get("webhook_task_name"), "自存")
+        self.assertEqual(extra.get("job_source"), monitor_routes.USERSCRIPT_WEBHOOK_SOURCE)
+        submit.assert_called_once()
+        self.assertTrue(any("仅保存" in line for line in self.logged))
+
+    async def test_save_only_webhook_requires_savepath(self):
+        response, submit = await self._call_save(_magnet_payload(savepath=""))
+
+        self.assertEqual(response.status_code, 400)
+        message = self._json(response)["msg"]
+        self.assertIn("仅保存", message)
+        self.assertIn("savepath", message)
+        submit.assert_not_called()
+
+    async def test_save_only_webhook_rejects_non_magnet(self):
+        response, submit = await self._call_save({"title": "分享", "savepath": "电影", "link_url": "https://115.com/s/abc"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("磁力", self._json(response)["msg"])
+        submit.assert_not_called()
+
+    async def test_save_only_webhook_requires_signature_when_secret_configured(self):
+        cfg = _cfg(tasks=[], inbox=[], webhook_secret="s3cret")
+        denied, submit = await self._call_save(_magnet_payload(savepath="电影/自存"), cfg=cfg)
+        allowed, _submit = await self._call_save(
+            _magnet_payload(savepath="电影/自存"),
+            cfg=cfg,
+            headers={"X-Webhook-Token": "s3cret"},
+        )
+
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(allowed.status_code, 200)
+        submit.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -285,7 +285,10 @@
         const sourceFilePath = String(job?.source_path || '').trim() || filename;
         const targetFilePath = String(job?.target_path || '').trim()
             || joinPanPath(targetPath, filename);
-        const originLabel = String(job?.origin || 'manual') === 'subscription' ? '订阅补源' : '手动复制';
+        const originLabel = ({
+            subscription: '订阅补源',
+            resource_share: '资源转存',
+        })[String(job?.origin || 'manual')] || '手动复制';
         const sizeText = formatSize(job?.file_size);
         const created = String(job?.created_at || '').trim();
         const finished = String(job?.finished_at || '').trim();

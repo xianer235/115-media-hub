@@ -5,8 +5,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..background import submit_background
-from ..config_runtime import build_public_settings_payload, merge_settings_preserve_sensitive
+from ..config_runtime import (
+    SecretNotRevealableError,
+    build_public_settings_payload,
+    merge_settings_preserve_sensitive,
+    read_sensitive_setting,
+)
 from ..core import *  # noqa: F401,F403
+from ..services.cross_copy_jobs import apply_cross_copy_runtime_config
 from ..http_utils import http_request_bytes
 from ..providers.registry import get_or_none as _get_provider_or_none
 from ..services import ai_match as ai_match_service
@@ -58,6 +64,31 @@ async def get_settings_endpoint(request: Request) -> Dict[str, Any]:
     return build_public_settings_payload(cfg)
 
 
+@router.get("/settings/secret/{key}")
+async def get_setting_secret(key: str, request: Request) -> JSONResponse:
+    """按字段名读取单个已保存的敏感配置（设置页「显示 / 复制」按钮用）。
+
+    ``/get_settings`` 仍然把所有敏感值置空，只有这里按需返回单个字段；白名单
+    由 ``read_sensitive_setting`` 控制，管理密码等哈希字段不可查看。
+    """
+    cfg = get_config()
+    library_id = str(request.query_params.get("library_id") or "").strip()
+    try:
+        value = read_sensitive_setting(cfg, key, library_id=library_id)
+    except SecretNotRevealableError as exc:
+        return JSONResponse(status_code=403, content={"ok": False, "error": str(exc)})
+    except KeyError:
+        return JSONResponse(status_code=404, content={"ok": False, "error": "不支持的密钥字段"})
+    return JSONResponse(
+        content={
+            "ok": True,
+            "key": str(key or ""),
+            "value": value,
+            "configured": bool(str(value or "").strip()),
+        }
+    )
+
+
 @router.get("/version")
 async def get_version_endpoint(request: Request) -> Dict[str, Any]:
     force = request.query_params.get("refresh") == "1"
@@ -90,6 +121,11 @@ async def save_settings_endpoint(request: Request) -> Dict[str, Any]:
     ]
     save_config(merged_cfg)
     saved_cfg = get_config()
+    # 跨盘复制并发（全局任务数 / 单任务下载并行）保存即生效；调大时顺手补派发排队任务。
+    try:
+        apply_cross_copy_runtime_config(saved_cfg)
+    except Exception:
+        pass
     for provider_name in get_enabled_cookie_health_providers(saved_cfg):
         p = _get_provider_or_none(provider_name)
         if p and p.is_configured(saved_cfg):

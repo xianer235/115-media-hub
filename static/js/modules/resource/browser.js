@@ -266,7 +266,9 @@
             ? ctx.showResourceShareBrowser
             : importMode;
         const isShare = ctx.isCurrentResource115Share();
-        const providerLabel = ctx.getResourceProviderLabel(ctx.getCurrentResourceProvider());
+        const providerLabel = typeof ctx.getResourceSourceProviderLabel === 'function'
+            ? ctx.getResourceSourceProviderLabel()
+            : ctx.getResourceProviderLabel(ctx.getCurrentResourceProvider());
         const selectionState = typeof window.getResourceShareSelectionState === 'function'
             ? window.getResourceShareSelectionState()
             : { selected_entries: [] };

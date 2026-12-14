@@ -241,11 +241,55 @@
             return getResourceDefaultMagnetProvider();
         }
 
-        function getResourceProviderForLinkType(linkType) {
+        // 资源链接本身所在的网盘（分享源盘 / 磁力离线盘），负责转存与提取码。
+        function getResourceSourceProviderForLinkType(linkType) {
             const normalized = String(linkType || '').trim().toLowerCase();
             if (normalized === 'magnet') return getResourceSelectedMagnetProvider();
             if (normalized === 'ed2k' || normalized === 'link') return '115';
             return getResourceProviderByLinkType(normalized);
+        }
+
+        // 首期跨盘保存只支持「夸克分享 → 115」。
+        function getResourceCrossCopyTargetOptions(sourceProvider) {
+            const source = String(sourceProvider || '').trim().toLowerCase();
+            if (!source || source !== 'quark') return [];
+            return getProviderMeta().filter(p => (
+                !!p
+                && p.enabled
+                && p.supports_upload
+                && p.name !== source
+                && p.name === '115'
+            ));
+        }
+
+        function getSelectedResourceTargetProvider() {
+            try {
+                return String(typeof resourceTargetProvider !== 'undefined' ? (resourceTargetProvider || '') : '').trim().toLowerCase();
+            } catch (e) {
+                return '';
+            }
+        }
+
+        // 最终保存到哪个网盘：默认源盘，用户选过且是合法跨盘目标时使用所选目标。
+        function getResourceTargetProviderForLinkType(linkType) {
+            const sourceProvider = getResourceSourceProviderForLinkType(linkType);
+            const sourceName = String(sourceProvider || '').trim().toLowerCase();
+            const selectedTarget = getSelectedResourceTargetProvider();
+            if (!sourceName || !selectedTarget || selectedTarget === sourceName) return sourceProvider;
+            const targets = getResourceCrossCopyTargetOptions(sourceProvider);
+            return targets.some(p => p.name === selectedTarget) ? selectedTarget : sourceProvider;
+        }
+
+        // 保留旧函数名给目录浏览 / 监控匹配等调用方：现在它返回的是「保存目标网盘」。
+        function getResourceProviderForLinkType(linkType) {
+            return getResourceTargetProviderForLinkType(linkType);
+        }
+
+        function isResourceCrossCopySaveActive(linkType = resourceModalLinkType) {
+            if (!isResourceShareLinkType(linkType)) return false;
+            const sourceProvider = getResourceSourceProviderForLinkType(linkType);
+            const targetProvider = getResourceTargetProviderForLinkType(linkType);
+            return !!sourceProvider && !!targetProvider && targetProvider !== sourceProvider;
         }
 
         function getCurrentResourceProviderLabel() {
@@ -565,7 +609,7 @@
         }
 
         function isLinkTypeCookieConfigured(linkType) {
-            return isProviderCookieConfigured(getResourceProviderForLinkType(linkType));
+            return isProviderCookieConfigured(getResourceSourceProviderForLinkType(linkType));
         }
 
         function hasAnyResourceCookieConfigured() {
@@ -2089,12 +2133,72 @@
         function syncResourceProviderUI() {
             const provider = getCurrentResourceProvider();
             const providerLabel = getCurrentResourceProviderLabel();
+            const sourceProvider = getResourceSourceProviderForLinkType(resourceModalLinkType);
+            const sourceProviderLabel = getResourceProviderLabel(sourceProvider);
             const savepathLabelEl = document.getElementById('resource-savepath-provider-label');
             const folderModalTitleEl = document.getElementById('resource-folder-modal-title');
             const receiveCodeLabelEl = document.getElementById('resource-share-receive-code-label');
             if (savepathLabelEl) savepathLabelEl.textContent = `${providerLabel} 保存目录`;
             if (folderModalTitleEl) folderModalTitleEl.textContent = `选择${providerLabel}目录`;
-            if (receiveCodeLabelEl) receiveCodeLabelEl.textContent = `${providerLabel} 提取码`;
+            if (receiveCodeLabelEl) receiveCodeLabelEl.textContent = `${sourceProviderLabel} 提取码`;
+            renderResourceTargetProviderOptions();
+        }
+
+        function renderResourceTargetProviderOptions() {
+            const sectionEl = document.getElementById('resource-target-provider-section');
+            const optionsEl = document.getElementById('resource-target-provider-options');
+            if (!sectionEl || !optionsEl) return;
+            const linkType = String(resourceModalLinkType || '').trim().toLowerCase();
+            const sourceProvider = getResourceSourceProviderForLinkType(linkType);
+            const targets = getResourceCrossCopyTargetOptions(sourceProvider);
+            const visible = resourceModalMode === 'import'
+                && !isResourceBatchImportMode()
+                && !isResourceEd2kImportActive()
+                && isResourceShareLinkType(linkType)
+                && !!sourceProvider
+                && targets.length > 0;
+            const noteEl = document.getElementById('resource-target-provider-note');
+            sectionEl.classList.toggle('hidden', !visible);
+            if (!visible) {
+                optionsEl.innerHTML = '';
+                if (noteEl) {
+                    noteEl.classList.add('hidden');
+                    noteEl.textContent = '';
+                }
+                return;
+            }
+            const activeTarget = getResourceTargetProviderForLinkType(linkType);
+            const sourceLabel = getResourceProviderLabel(sourceProvider);
+            const options = [
+                { name: sourceProvider, label: sourceLabel, hint: '直接转存' },
+                ...targets.map(p => ({
+                    name: p.name,
+                    label: p.label || p.name,
+                    hint: '跨盘保存',
+                })),
+            ];
+            optionsEl.innerHTML = options.map((option) => {
+                const active = option.name === activeTarget;
+                return `
+                    <button
+                        type="button"
+                        class="resource-target-provider-option ${active ? 'is-active' : ''}"
+                        data-resource-target-provider="${escapeHtml(option.name)}"
+                        onclick="setResourceTargetProvider('${escapeHtml(option.name)}')"
+                        aria-pressed="${active ? 'true' : 'false'}"
+                    >
+                        <span class="resource-target-provider-name">${escapeHtml(option.label)}</span>
+                        <span class="resource-target-provider-tag">${escapeHtml(option.hint)}</span>
+                    </button>
+                `;
+            }).join('');
+            if (noteEl) {
+                const crossCopyActive = activeTarget !== sourceProvider;
+                noteEl.classList.toggle('hidden', !crossCopyActive);
+                noteEl.textContent = crossCopyActive
+                    ? `将先转存到${sourceLabel}中转，再跨盘复制到${getResourceProviderLabel(activeTarget)}保存目录；复制完成后自动删除中转副本。`
+                    : '';
+            }
         }
 
         function renderResourceImportSummary() {
@@ -3764,6 +3868,11 @@
             getResourceDisplayStatus,
             getCurrentResourceProvider,
             getResourceProviderForLinkType,
+            getResourceSourceProviderForLinkType,
+            getResourceTargetProviderForLinkType,
+            getResourceCrossCopyTargetOptions,
+            isResourceCrossCopySaveActive,
+            renderResourceTargetProviderOptions,
             getCurrentResourceProviderLabel,
             getResourceProviderLabel,
             normalizeResourceProviderName,

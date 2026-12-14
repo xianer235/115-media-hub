@@ -100,6 +100,8 @@
         let monitorFolderLoadingMore = false;
         let monitorFolderCreateBusy = false;
         let resourceModalLinkType = '';
+        // 资源中心「跨盘保存」时用户选的目标网盘；空字符串表示跟源盘一致（直接转存到源盘）。
+        let resourceTargetProvider = '';
         let resourceShareEntriesByParent = { '0': [] };
         let resourceShareEntryIndex = {};
         let resourceShareExpanded = {};
@@ -1170,6 +1172,175 @@
                     el.setAttribute('placeholder', originPlaceholder);
                     el.dataset.sensitiveConfigured = '0';
                 }
+            });
+        }
+
+        // ---- 已保存密钥的按需查看 / 复制 ----
+        // /get_settings 下发时敏感值一律为空；这里只在用户点击「显示 / 复制」时
+        // 按字段名向后端取单个值，避免把所有密钥一次性塞进页面 DOM。
+        const SECRET_VALUE_CACHE = new Map();
+
+        function settingsSecretToolsHtml(key, { libraryId = '', configured = null } = {}) {
+            const safeKey = escapeHtml(String(key || ''));
+            const safeLib = escapeHtml(String(libraryId || ''));
+            const configuredAttr = configured === true ? ' data-secret-configured="1"' : (configured === false ? ' data-secret-configured="0"' : '');
+            return '<span class="settings-secret-tools"' + configuredAttr + '>' +
+                '<button type="button" class="settings-secret-btn" data-secret-action="toggle" data-secret-key="' + safeKey +
+                '" data-secret-library-id="' + safeLib + '" onclick="toggleSettingSecretVisibility(this)">显示</button>' +
+                '<button type="button" class="settings-secret-btn" data-secret-action="copy" data-secret-key="' + safeKey +
+                '" data-secret-library-id="' + safeLib + '" onclick="copySettingSecret(this)">复制</button>' +
+                '</span>';
+        }
+
+        function findSettingSecretInput(key, libraryId = '') {
+            const token = String(key || '').trim();
+            const libId = String(libraryId || '').trim();
+            if (token === 'media_library_password') {
+                const cards = document.querySelectorAll('#media-library-list [data-media-library]');
+                for (let i = 0; i < cards.length; i += 1) {
+                    if (String(cards[i].dataset.libraryId || '') !== libId) continue;
+                    return cards[i].querySelector('[data-media-library-field="password"]');
+                }
+                return null;
+            }
+            return document.getElementById(token);
+        }
+
+        async function fetchSettingSecretValue(key, libraryId = '') {
+            const cacheKey = String(key || '') + '|' + String(libraryId || '');
+            if (SECRET_VALUE_CACHE.has(cacheKey)) return SECRET_VALUE_CACHE.get(cacheKey);
+            const url = '/settings/secret/' + encodeURIComponent(String(key || '')) +
+                (libraryId ? '?library_id=' + encodeURIComponent(String(libraryId)) : '');
+            const data = await window.MediaHubApi.getJson(url);
+            if (!data || data.ok === false) throw new Error(data?.error || '读取失败');
+            const value = String(data.value || '');
+            SECRET_VALUE_CACHE.set(cacheKey, value);
+            return value;
+        }
+
+        function clearSettingSecretCache() {
+            SECRET_VALUE_CACHE.clear();
+        }
+
+        async function toggleSettingSecretVisibility(button) {
+            if (!button || button.disabled) return;
+            const key = String(button.dataset.secretKey || '').trim();
+            const libraryId = String(button.dataset.secretLibraryId || '').trim();
+            const input = findSettingSecretInput(key, libraryId);
+            if (!key || !input) return;
+            if (input.type === 'text') {
+                if (input.dataset.secretAutoFilled === '1') {
+                    input.value = '';
+                    delete input.dataset.secretAutoFilled;
+                }
+                input.type = 'password';
+                button.textContent = '显示';
+                return;
+            }
+            if (!String(input.value || '').trim()) {
+                const originText = button.textContent;
+                button.disabled = true;
+                button.textContent = '读取中…';
+                try {
+                    const value = await fetchSettingSecretValue(key, libraryId);
+                    if (!value) {
+                        showToast('尚未保存内容，填入后点「保存全部配置」即可', { tone: 'info', duration: 2400, placement: 'top-center' });
+                        return;
+                    }
+                    input.value = value;
+                    input.dataset.secretAutoFilled = '1';
+                } catch (error) {
+                    showToast('读取失败：' + (error?.message || '请稍后重试'), { tone: 'error', duration: 3000, placement: 'top-center' });
+                    return;
+                } finally {
+                    button.disabled = false;
+                    button.textContent = originText;
+                }
+            }
+            input.type = 'text';
+            button.textContent = '隐藏';
+        }
+
+        async function copySettingSecret(button) {
+            if (!button || button.disabled) return;
+            const key = String(button.dataset.secretKey || '').trim();
+            const libraryId = String(button.dataset.secretLibraryId || '').trim();
+            const input = findSettingSecretInput(key, libraryId);
+            if (!key) return;
+            let value = String(input?.value || '').trim();
+            const originText = button.textContent;
+            if (!value) {
+                button.disabled = true;
+                button.textContent = '读取中…';
+                try {
+                    value = String(await fetchSettingSecretValue(key, libraryId) || '').trim();
+                } catch (error) {
+                    showToast('读取失败：' + (error?.message || '请稍后重试'), { tone: 'error', duration: 3000, placement: 'top-center' });
+                    return;
+                } finally {
+                    button.disabled = false;
+                    button.textContent = originText;
+                }
+            }
+            if (!value) {
+                showToast('尚未保存内容，无法复制', { tone: 'info', duration: 2400, placement: 'top-center' });
+                return;
+            }
+            try {
+                if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持剪贴板接口');
+                await navigator.clipboard.writeText(value);
+                button.textContent = '已复制';
+                window.setTimeout(() => {
+                    if (button.textContent === '已复制') button.textContent = originText;
+                }, 1600);
+                showToast('已复制到剪贴板', { tone: 'success', duration: 2000, placement: 'top-center' });
+            } catch (clipError) {
+                if (typeof showAppPrompt === 'function') {
+                    showAppPrompt('复制失败，请手动复制：', value);
+                } else {
+                    showToast('复制失败：' + (clipError?.message || '请稍后重试'), { tone: 'error', duration: 3000, placement: 'top-center' });
+                }
+            }
+        }
+
+        function bindSettingSecretEditCleanup() {
+            if (window.__settingsSecretEditBound) return;
+            window.__settingsSecretEditBound = true;
+            document.addEventListener('input', (event) => {
+                const input = event.target;
+                if (input && input.dataset && input.dataset.secretAutoFilled === '1') {
+                    delete input.dataset.secretAutoFilled;
+                }
+            }, true);
+        }
+
+        function applySecretFieldDecorators() {
+            const page = document.getElementById('page-settings');
+            if (!page) return;
+            bindSettingSecretEditCleanup();
+            page.querySelectorAll('input[type="password"]').forEach((input) => {
+                if (!input || input.id === 'password') return; // 管理密码是哈希，不可查看
+                if (input.closest('[data-media-library]')) return; // 库卡片自行带工具按钮
+                const key = String(input.id || '').trim();
+                if (!key || input.dataset.secretDecorated === '1') return;
+                input.dataset.secretDecorated = '1';
+                const holder = document.createElement('span');
+                holder.innerHTML = settingsSecretToolsHtml(key);
+                const tools = holder.firstElementChild;
+                if (tools) input.insertAdjacentElement('afterend', tools);
+            });
+        }
+
+        function resetAutoFilledSettingSecrets() {
+            const page = document.getElementById('page-settings');
+            if (!page) return;
+            page.querySelectorAll('input[data-secret-auto-filled="1"]').forEach((input) => {
+                input.value = '';
+                delete input.dataset.secretAutoFilled;
+                input.type = 'password';
+                const tools = input.parentElement?.querySelector('.settings-secret-tools');
+                const toggle = tools?.querySelector('[data-secret-action="toggle"]');
+                if (toggle) toggle.textContent = '显示';
             });
         }
 
@@ -3711,7 +3882,8 @@
         function mediaLibraryCardHtml(lib) {
             const rawType = String(lib.type || '').toLowerCase();
             const type = MEDIA_LIBRARY_TYPE_META[rawType] ? rawType : 'emby';
-            const libId = escapeHtml(String(lib.id || '') || newMediaLibraryId());
+            const rawLibId = String(lib.id || '') || newMediaLibraryId();
+            const libId = escapeHtml(rawLibId);
             const name = escapeHtml(String(lib.name || mediaLibraryTypeMeta(type).label));
             const upstream = escapeHtml(String(lib.upstream || ''));
             const username = escapeHtml(String(lib.username || ''));
@@ -3738,7 +3910,10 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input data-media-library-field="username" value="${username}" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm" placeholder="媒体库账号">
-                        <input data-media-library-field="password" type="password" value="" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm" placeholder="${passwordConfigured ? '密码已保存，留空不修改' : '媒体库密码'}">
+                        <div class="min-w-0">
+                            <input data-media-library-field="password" type="password" autocomplete="new-password" value="" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm" placeholder="${passwordConfigured ? '密码已保存，留空不修改' : '媒体库密码'}">
+                            ${settingsSecretToolsHtml('media_library_password', { libraryId: rawLibId, configured: passwordConfigured })}
+                        </div>
                     </div>
                     <div class="flex flex-col sm:flex-row sm:items-center gap-2">
                         <button type="button" onclick="testMediaLibrary(this)" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs leading-5 font-bold whitespace-nowrap">测试连通性</button>
@@ -3775,6 +3950,7 @@
             const empty = document.getElementById('media-library-empty');
             if (empty) empty.classList.add('hidden');
             card.querySelector('[data-media-library-field="upstream"]')?.focus();
+            if (typeof window.markSettingsDirty === 'function') window.markSettingsDirty();
         }
 
         function removeMediaLibrary(button) {
@@ -3783,6 +3959,7 @@
             const list = document.getElementById('media-library-list');
             const empty = document.getElementById('media-library-empty');
             if (empty && list) empty.classList.toggle('hidden', list.children.length > 0);
+            if (typeof window.markSettingsDirty === 'function') window.markSettingsDirty();
             if (typeof showToast === 'function') {
                 showToast('已移除，点「保存全部配置」生效', { tone: 'success', duration: 2400, placement: 'top-center' });
             }

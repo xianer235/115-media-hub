@@ -135,6 +135,7 @@
         <div id="page-settings" class="page-panel module-page hidden space-y-6">            <div id="settings-section-navbar" class="settings-section-navbar">
                 <nav id="settings-section-nav" class="settings-section-nav" aria-label="设置分区导航"></nav>
                 <div class="settings-section-nav-actions">
+                    <span id="settings-unsaved-hint" class="settings-unsaved-hint hidden" role="status" aria-live="polite">有未保存的修改</span>
                     <button type="button" class="settings-section-nav-action" onclick="expandAllSettingsSections()">展开全部</button>
                     <button type="button" class="settings-section-nav-action" onclick="collapseAllSettingsSections()">收起全部</button>
                     <button type="button" class="settings-section-save-btn" onclick="saveSettings()" aria-label="保存全部配置">
@@ -169,7 +170,7 @@
                                 获取方式建议：115 使用「115不大助手」；Quark 在网页版登录后用开发者工具或 Cookie-Editor 获取 `pan.quark.cn` Cookie。
                             </div>
                             <div class="text-xs text-slate-500 leading-6">
-                                安全提示：已保存的 Cookie、Token、账号密码属于敏感信息，前端默认不回显。输入框留空并保存不会修改后端现有值；只有填写新内容并点击“保存全部配置”时，才会覆盖后端值。
+                                安全提示：已保存的 Cookie、Token、账号密码属于敏感信息，页面加载时不会自动回填。输入框留空并保存不会修改后端现有值；只有填写新内容并点击“保存全部配置”时，才会覆盖后端值。API Key、Webhook 密钥、提取码等输入框旁有「显示 / 复制」按钮，可以按需查看或复制已保存的值；管理密码是加密存储的，不能查看，只能填写新密码重设。
                             </div>
                             <div class="text-xs text-slate-500 leading-6">
                                 当前支持多网盘分享转存；保存路径会自动映射到对应网盘目录，只有支持离线下载的网盘会出现在 magnet 默认导入方式中。
@@ -263,7 +264,7 @@
                             <div id="notify-bot-fields" class="space-y-4">
                                 <label class="block">
                                     <span class="text-xs text-slate-500">群机器人 Webhook</span>
-                                    <input id="notify_wecom_webhook" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
+                                    <input id="notify_wecom_webhook" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...">
                                 </label>
                             </div>
                             <div id="notify-app-fields" class="space-y-4 hidden">
@@ -279,7 +280,7 @@
                                 </div>
                                 <label class="block">
                                     <span class="text-xs text-slate-500">AppSecret</span>
-                                    <input id="notify_wecom_app_secret" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="企业微信自建应用 Secret">
+                                    <input id="notify_wecom_app_secret" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="企业微信自建应用 Secret">
                                 </label>
                                 <label class="block">
                                     <span class="text-xs text-slate-500">接收人 UserID（多个用 | 分隔）</span>
@@ -445,7 +446,7 @@
                                     点播接口 API Key（Seerr / Jellyseerr / Overseerr 用）
                                     <button type="button" class="info-dot" onclick="showSeerrHelp()">i</button>
                                 </span>
-                                <input id="servarr_api_key" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="建议 32 位随机字符串">
+                                <input id="servarr_api_key" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="建议 32 位随机字符串">
                                 <div class="mt-2 flex items-center gap-2 flex-wrap">
                                     <button type="button" onclick="generateServarrApiKey()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">随机生成密钥</button>
                                     <span class="text-[11px] text-slate-500">生成后点顶部「保存全部配置」生效</span>
@@ -620,7 +621,7 @@
                                 </label>
                                 <label class="block">
                                     <span class="text-xs text-slate-500">认证密码（可选）</span>
-                                    <input id="pansou_password" type="password" autocomplete="current-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="已保存时不会回显">
+                                    <input id="pansou_password" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="已保存时不会回显">
                                 </label>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -676,7 +677,7 @@
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <label class="block">
                                     <span class="text-xs text-slate-500">TMDB API Key</span>
-                                    <input id="tmdb_api_key" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="例如：xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+                                    <input id="tmdb_api_key" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="例如：xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
                                 </label>
                                 <label class="block">
                                     <span class="text-xs text-slate-500">缓存时长（小时）</span>
@@ -807,14 +808,17 @@
                             <div class="settings-subgroup-title">账号、签名密钥与油猴脚本</div>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <label class="block"><span class="text-xs text-slate-500">管理账号</span><input id="username" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1"></label>
-                                <label class="block"><span class="text-xs text-slate-500">管理密码</span><input id="password" type="password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1"></label>
+                                <label class="block"><span class="text-xs text-slate-500">管理密码</span><input id="password" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="留空保存不修改；已加密存储，不可查看"></label>
+                            </div>
+                            <div class="text-xs text-slate-500 leading-6">
+                                管理密码只保存加密后的摘要、不能反查，所以没有「显示」按钮。留空保存表示不修改；要换密码就填写新密码后点「保存全部配置」。
                             </div>
                             <label class="block">
                                 <span class="text-xs text-slate-500 inline-flex items-center gap-2">
                                     Webhook 签名密钥（可选）
                                     <button type="button" class="info-dot" onclick="showHelp('用途：油猴脚本导入磁力链接时用于防伪签名。脚本和后台需配置同一个密钥。留空则不校验签名。')">i</button>
                                 </span>
-                                <input id="webhook_secret" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="建议 16 位以上随机字符串">
+                                <input id="webhook_secret" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="建议 16 位以上随机字符串">
                                 <div class="mt-2 flex items-center gap-2 flex-wrap">
                                     <button type="button" onclick="generateWebhookSecret()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">随机生成密钥</button>
                                     <span class="text-[11px] text-slate-500">生成后请点击“保存全部配置”。</span>
@@ -909,6 +913,34 @@
                                     </div>
                                 </details>
                                 <div id="settings-storage-form-status" class="settings-storage-status" hidden></div>
+                            </div>
+
+                            <div class="settings-storage-card">
+                                <div class="settings-storage-card-head">
+                                    <div class="settings-storage-card-title">跨盘复制并发</div>
+                                </div>
+                                <div class="settings-storage-hint">
+                                    并发越大越快，但会同时占用更多带宽、本机磁盘和网盘接口配额。默认「3 个任务 × 单任务 4 路下载」，一般家用宽带上调到 4 / 6 已经够用；上传阶段始终是单线程顺序传，调太高不会更快。
+                                </div>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <label class="block min-w-0">
+                                        <span class="text-xs text-slate-500 inline-flex items-center gap-2">
+                                            同时运行的复制任务数（1–8）
+                                            <button type="button" class="info-dot" onclick="showHelp('整个面板同时最多跑几个跨盘复制任务，超出的任务自动排队等待。默认 3。调大后排队中的任务会立刻补位开始，调小不会打断已经在跑的任务。')">i</button>
+                                        </span>
+                                        <input id="cross_copy_max_concurrent" type="number" min="1" max="8" step="1" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="3" value="3">
+                                    </label>
+                                    <label class="block min-w-0">
+                                        <span class="text-xs text-slate-500 inline-flex items-center gap-2">
+                                            单任务下载并发数（1–8）
+                                            <button type="button" class="info-dot" onclick="showHelp('单个任务下载大文件时，同时拉取几个 16MB 分段（每个分段一条连接）。默认 4。设为 1 就是整文件顺序下载；带宽有限或网盘开始限流时调回来。')">i</button>
+                                        </span>
+                                        <input id="cross_copy_download_parallel" type="number" min="1" max="8" step="1" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="4" value="4">
+                                    </label>
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-2 leading-5">
+                                    改完点顶部「保存全部配置」立即生效，不用重启；下次重启也会沿用这里的值。
+                                </div>
                             </div>
 
                             <div class="settings-storage-card">

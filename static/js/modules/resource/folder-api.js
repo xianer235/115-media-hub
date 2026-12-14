@@ -368,7 +368,7 @@
             const applyBtnEl = document.getElementById('resource-share-receive-code-apply');
             const labelEl = document.getElementById('resource-share-receive-code-label');
             const shouldShow = resourceModalMode === 'import' && isCurrentResource115Share();
-            const providerLabel = getResourceProviderLabel(getCurrentResourceProvider());
+            const providerLabel = getResourceProviderLabel(getResourceSourceProviderForLinkType(resourceModalLinkType));
 
             if (sectionEl) sectionEl.classList.toggle('hidden', !shouldShow);
             if (!shouldShow) return;
@@ -940,6 +940,7 @@
                 isCurrentResource115Share,
                 getResourceProviderLabel,
                 getCurrentResourceProvider,
+                getResourceSourceProviderLabel: () => getResourceProviderLabel(getResourceSourceProviderForLinkType(resourceModalLinkType)),
                 isLinkTypeCookieConfigured,
                 isProviderCookieConfigured,
                 syncResourceShareReceiveCodeSection,
