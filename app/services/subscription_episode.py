@@ -889,6 +889,9 @@ def _pick_best_tv_share_files_by_episode_bucket(
                 "cid": "",
                 "fid": str(raw_entry.get("fid", "") or entry_id).strip(),
                 "fid_token": str(raw_entry.get("fid_token", "") or "").strip(),
+                # 入库后整理按「文件名 + 大小」回目标目录认文件，这里丢了大小会永远认不出来
+                # （目标目录里的真实文件大小非 0），结果每轮都写「未在目标目录找到本次新入库的文件」。
+                "size": max(0, int(raw_entry.get("size", 0) or 0)),
             },
             "episodes": entry_episodes,
             "episode_hit": episode_hit,

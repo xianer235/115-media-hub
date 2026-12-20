@@ -283,6 +283,54 @@ class OrganizeLocateTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(located, [])
 
+    async def test_matches_by_name_when_imported_size_missing(self):
+        """旧分享选集条目没带大小（size=0），仍能按文件名在目标目录认出新入库文件。"""
+        provider = FakeProvider(
+            entries=[{"fid": "right", "name": "仙逆 S01E172.mp4", "size": 2048, "is_dir": False}]
+        )
+        located = await organize.locate_subscription_imported_files(
+            provider,
+            "cookie",
+            "season-cid",
+            "115连载中/仙逆",
+            [{"name": "仙逆 S01E172.mp4", "is_dir": False}],
+        )
+
+        self.assertEqual([item["id"] for item in located], ["right"])
+        self.assertEqual(located[0]["size"], 2048)
+
+    async def test_manifest_selection_keeps_size_for_locate(self):
+        """分享选集挑出的条目必须保留文件大小，否则入库后整理永远定位不到新文件。"""
+        from app.services.subscription_share_selection import _build_tv_share_selection_from_manifest
+
+        task = {"name": "仙逆", "title": "仙逆", "media_type": "tv", "min_file_size_mb": 0}
+        manifest = {
+            "share_root_title": "仙逆",
+            "files": [
+                {
+                    "id": "f1",
+                    "fid": "f1",
+                    "name": "仙逆 S01E172.mp4",
+                    "size": 2048,
+                    "is_dir": False,
+                    "parent_id": "0",
+                    "episodes": [172],
+                }
+            ],
+        }
+        selection, _stats = _build_tv_share_selection_from_manifest(manifest, {172}, task)
+        imported_entries = selection.get("selected_entries", [])
+        self.assertEqual(imported_entries[0].get("size"), 2048)
+
+        provider = FakeProvider(
+            entries=[{"fid": "target-file", "name": "仙逆 S01E172.mp4", "size": 2048, "is_dir": False}]
+        )
+        located = await organize.locate_subscription_imported_files(
+            provider, "cookie", "season-cid", "115连载中/仙逆", imported_entries
+        )
+
+        self.assertEqual([item["id"] for item in located], ["target-file"])
+
 
 class OrganizeRunOnceTest(OrganizeTestBase):
     """定时器一轮：按开关跳过 / 成功写 done / 失败写 failed。"""

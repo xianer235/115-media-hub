@@ -241,25 +241,108 @@
         #monitor-legacy-log-clear:disabled { cursor: not-allowed; opacity: 0.5; }
         .monitor-run-cleanup-danger { border-color: rgba(248, 113, 113, 0.7) !important; background: rgba(127, 29, 29, 0.86) !important; color: #fff1f2 !important; }
         .monitor-run-cleanup-danger:hover { background: #b91c1c !important; }
-        /* 订阅运行记录：复用监控页的运行记录外观，这里只补事件流、阶段条和详情尺寸。 */
-        .subscription-run-modal-shell { width: min(94vw, 60rem); height: min(84dvh, 48rem); max-height: min(84dvh, 48rem); display: flex; flex-direction: column; }
+        /* 订阅运行记录：大屏上放大使用，事件按原始日志结构（标题 / 分节 / 字段）展示。 */
+        /* 必须带 .app-dialog-shell：基础弹窗规则写在文件后半段，单类选择器会被它的小宽度覆盖。 */
+        .app-dialog-shell.subscription-run-modal-shell {
+            width: min(94vw, 86rem);
+            height: min(88dvh, 60rem);
+            max-height: min(88dvh, 60rem);
+            display: flex;
+            flex-direction: column;
+        }
         #subscription-run-modal .app-dialog-header,
-        #subscription-legacy-log-modal .app-dialog-header { flex: 0 0 auto; }
-        #subscription-run-modal .monitor-run-tabs { flex: 0 0 auto; display: flex; gap: 0.2rem; overflow-x: auto; scrollbar-width: thin; padding: 0.65rem 1.05rem; border-bottom: 1px solid var(--run-line); }
-        #subscription-run-modal .monitor-run-modal-body { flex: 1 1 0; min-height: 0; overflow: auto; padding: 1rem 1.05rem 1.3rem; }
-        .subscription-event-list { display: grid; gap: 0.28rem; }
-        .subscription-event-row { display: flex; align-items: baseline; gap: 0.55rem; padding: 0.38rem 0.5rem; border-left: 2px solid var(--run-line); border-radius: 0.35rem; background: var(--run-soft); color: var(--run-text); font-size: 0.78rem; line-height: 1.55; }
-        .subscription-event-row.is-warn { border-left-color: rgba(251, 191, 36, 0.75); background: rgba(251, 191, 36, 0.1); }
-        .subscription-event-row.is-error { border-left-color: rgba(248, 113, 113, 0.8); background: rgba(248, 113, 113, 0.12); }
-        .subscription-event-time { flex: 0 0 4.6rem; color: var(--run-muted); font-variant-numeric: tabular-nums; }
-        .subscription-event-stage { flex: 0 0 auto; padding: 0.02rem 0.34rem; border: 1px solid var(--run-line); border-radius: 999px; color: var(--run-muted); font-size: 0.66rem; font-weight: 700; white-space: nowrap; }
-        .subscription-event-text { flex: 1 1 auto; min-width: 0; color: var(--run-text); overflow-wrap: anywhere; white-space: pre-wrap; }
-        .subscription-stage-timeline { display: grid; gap: 0.45rem; margin: 0.45rem 0 0; }
-        .subscription-stage-row { display: grid; grid-template-columns: 5rem minmax(0, 1fr) auto; gap: 0.6rem; align-items: center; color: var(--run-text); font-size: 0.76rem; }
-        .subscription-stage-bar { height: 6px; overflow: hidden; border-radius: 999px; background: var(--run-soft); }
-        .subscription-stage-bar span { display: block; height: 100%; border-radius: 999px; background: #38bdf8; }
-        .subscription-stage-row.is-error .subscription-stage-bar span { background: #fb7185; }
-        .subscription-run-raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--run-text); font: 0.76rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        #subscription-legacy-log-modal .app-dialog-header { flex: 0 0 auto; padding: 1.05rem 1.4rem 0.9rem; }
+        #subscription-run-modal .app-dialog-title { font-size: 1.05rem; line-height: 1.4; }
+        #subscription-run-modal .monitor-run-modal-meta { margin-top: 0.35rem; font-size: 0.74rem; }
+        #subscription-run-modal .monitor-run-tabs {
+            flex: 0 0 auto; display: flex; gap: 0.35rem; overflow-x: auto; scrollbar-width: thin;
+            padding: 0.7rem 1.4rem; border-bottom: 1px solid var(--run-line);
+        }
+        #subscription-run-modal .monitor-run-tabs button {
+            min-height: 34px; padding: 0.4rem 0.95rem; border: 1px solid transparent; border-radius: 999px;
+            color: var(--run-muted); font-size: 0.78rem; font-weight: 700;
+        }
+        #subscription-run-modal .monitor-run-tabs button:hover { color: var(--run-text); background: var(--run-soft); }
+        #subscription-run-modal .monitor-run-tabs button.is-active {
+            color: #e0f2fe; background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.38);
+        }
+        #subscription-run-modal .monitor-run-modal-body { flex: 1 1 0; min-height: 0; overflow: auto; padding: 1.15rem 1.4rem 1.6rem; }
+        .subscription-event-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; margin-bottom: 0.9rem; }
+        .subscription-event-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.9rem; color: var(--run-muted); font-size: 0.74rem; }
+        .subscription-event-summary strong { color: var(--run-text); font-variant-numeric: tabular-nums; }
+        .subscription-event-summary-warn { color: var(--run-warning); }
+        .subscription-event-summary-warn strong { color: inherit; }
+        .subscription-event-filters { display: inline-flex; align-items: center; gap: 0.15rem; padding: 0.18rem; border: 1px solid var(--run-line); border-radius: 999px; background: var(--run-soft); }
+        .subscription-event-filter { padding: 0.26rem 0.75rem; border: 0; border-radius: 999px; background: transparent; color: var(--run-muted); font-size: 0.72rem; font-weight: 700; white-space: nowrap; cursor: pointer; }
+        .subscription-event-filter:hover { color: var(--run-text); }
+        .subscription-event-filter.is-active { color: #e0f2fe; background: rgba(14, 165, 233, 0.26); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.4); }
+        .subscription-event-filter:disabled { opacity: 0.4; cursor: not-allowed; }
+        .subscription-event-list { display: grid; gap: 0.25rem; }
+        .subscription-log-row { display: grid; grid-template-columns: 4.4rem 0.65rem minmax(0, 1fr); gap: 0.6rem; align-items: stretch; }
+        .subscription-log-time { padding-top: 0.55rem; color: var(--run-muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+        .subscription-log-dot { position: relative; display: block; }
+        .subscription-log-dot::before { content: ""; position: absolute; left: 50%; top: -0.3rem; bottom: -0.3rem; width: 1px; transform: translateX(-50%); background: var(--run-line); opacity: 0.6; }
+        .subscription-log-dot::after { content: ""; position: absolute; left: 50%; top: 0.78rem; width: 0.42rem; height: 0.42rem; border-radius: 50%; transform: translateX(-50%); background: #64748b; box-shadow: 0 0 0 2px var(--run-soft); }
+        .subscription-log-row.is-success .subscription-log-dot::after { background: var(--run-success); }
+        .subscription-log-row.is-warn .subscription-log-dot::after { background: var(--run-warning); }
+        .subscription-log-row.is-error .subscription-log-dot::after { background: var(--run-error); }
+        .subscription-log-card { min-width: 0; display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.5rem 0.65rem; border: 1px solid transparent; border-radius: 0.55rem; background: var(--run-soft); color: var(--run-text); font-size: 0.78rem; line-height: 1.55; }
+        .subscription-log-card.is-success { background: rgba(16, 185, 129, 0.09); border-color: rgba(52, 211, 153, 0.22); }
+        .subscription-log-card.is-warn { background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.28); }
+        .subscription-log-card.is-error { background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.32); }
+        .subscription-log-main { flex: 1 1 auto; min-width: 0; }
+        .subscription-log-text { color: var(--run-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+        .subscription-log-fields { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; align-items: baseline; min-width: 0; }
+        .subscription-log-field { display: inline-flex; align-items: baseline; gap: 0.38rem; min-width: 0; max-width: 100%; }
+        .subscription-log-kv-key { flex: 0 0 auto; color: var(--run-muted); font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
+        .subscription-log-kv-value { min-width: 0; color: var(--run-text); overflow-wrap: anywhere; }
+        .subscription-event-stage { flex: 0 0 auto; padding: 0.06rem 0.42rem; margin-top: 0.12rem; border: 1px solid var(--run-line); border-radius: 999px; color: var(--run-muted); font-size: 0.64rem; font-weight: 700; white-space: nowrap; }
+        .subscription-log-divider { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); gap: 0.6rem; align-items: center; margin: 0.9rem 0 0.35rem; }
+        .subscription-log-divider:first-child { margin-top: 0; }
+        .subscription-log-divider .subscription-log-time { padding-top: 0; }
+        .subscription-log-divider-body { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; min-width: 0; padding: 0.42rem 0.65rem; border-radius: 0.55rem; background: rgba(14, 165, 233, 0.1); border: 1px solid rgba(56, 189, 248, 0.26); }
+        .subscription-log-divider-title { color: #e0f2fe; font-size: 0.82rem; font-weight: 800; letter-spacing: 0.01em; }
+        .subscription-log-divider.is-success .subscription-log-divider-body { background: rgba(16, 185, 129, 0.1); border-color: rgba(52, 211, 153, 0.28); }
+        .subscription-log-divider.is-success .subscription-log-divider-title { color: #a7f3d0; }
+        .subscription-log-divider.is-warn .subscription-log-divider-body { background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.3); }
+        .subscription-log-divider.is-warn .subscription-log-divider-title { color: #fde68a; }
+        .subscription-log-divider.is-error .subscription-log-divider-body { background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.32); }
+        .subscription-log-divider.is-error .subscription-log-divider-title { color: #fecdd3; }
+        .subscription-log-tag { display: inline-flex; align-items: center; padding: 0.04rem 0.44rem; border-radius: 999px; border: 1px solid var(--run-line); color: var(--run-muted); font-size: 0.66rem; font-weight: 700; white-space: nowrap; }
+        .subscription-log-marker { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); gap: 0.6rem; align-items: center; margin: 0.75rem 0 0.3rem; }
+        .subscription-log-marker .subscription-log-time { padding-top: 0; }
+        .subscription-log-marker-body { display: flex; align-items: center; gap: 0.55rem; color: var(--run-muted); font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em; }
+        .subscription-log-marker-line { flex: 1 1 auto; height: 1px; background: var(--run-line); }
+        .subscription-stage-timeline { display: grid; gap: 0.5rem; margin: 0.55rem 0 0; }
+        .subscription-stage-row { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr) auto; gap: 0.7rem; align-items: center; color: var(--run-text); font-size: 0.76rem; }
+        .subscription-stage-label { font-weight: 700; white-space: nowrap; }
+        .subscription-stage-bar { height: 7px; overflow: hidden; border-radius: 999px; background: rgba(71, 85, 105, 0.28); }
+        .subscription-stage-bar span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0ea5e9, #38bdf8); }
+        .subscription-stage-row.is-warn .subscription-stage-bar span { background: linear-gradient(90deg, #d97706, #fbbf24); }
+        .subscription-stage-row.is-error .subscription-stage-bar span { background: linear-gradient(90deg, #e11d48, #fb7185); }
+        .subscription-stage-meta { color: var(--run-muted); font-size: 0.72rem; text-align: right; white-space: nowrap; }
+        .subscription-overview { display: grid; gap: 0.85rem; }
+        .subscription-overview-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.55rem 1rem; padding: 0.85rem 1rem; border-radius: 0.7rem; border: 1px solid var(--run-line); background: var(--run-soft); }
+        .subscription-overview-hero-main { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.75rem; min-width: 0; }
+        .subscription-overview-outcome { font-size: 1.02rem; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; }
+        .subscription-overview-status,
+        .subscription-overview-episodes { padding: 0.12rem 0.55rem; border-radius: 999px; border: 1px solid var(--run-line); color: var(--run-muted); font-size: 0.7rem; font-weight: 700; overflow-wrap: anywhere; }
+        .subscription-overview-episodes { color: var(--run-active); border-color: rgba(56, 189, 248, 0.32); }
+        .subscription-overview-hero-meta { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; color: var(--run-muted); font-size: 0.72rem; }
+        .subscription-overview-error { flex: 1 1 100%; margin: 0.15rem 0 0; color: var(--run-error); font-size: 0.76rem; line-height: 1.55; overflow-wrap: anywhere; }
+        .subscription-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.2rem, 1fr)); gap: 0.55rem; margin: 0; }
+        .subscription-metric-card { display: grid; gap: 0.15rem; padding: 0.65rem 0.8rem; border-radius: 0.6rem; border: 1px solid var(--run-line); background: rgba(15, 23, 42, 0.35); }
+        .subscription-metric-card dt { color: var(--run-muted); font-size: 0.7rem; font-weight: 700; }
+        .subscription-metric-card dd { margin: 0; color: var(--run-text); font-size: 1.16rem; line-height: 1.3; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+        .subscription-metric-card.is-accent { border-color: rgba(52, 211, 153, 0.35); background: rgba(16, 185, 129, 0.08); }
+        .subscription-metric-card.is-error dd { color: var(--run-error); }
+        .subscription-metric-card.is-warn dd { color: var(--run-warning); }
+        .subscription-metric-hint { color: var(--run-muted); font-size: 0.68rem; line-height: 1.4; overflow-wrap: anywhere; }
+        .subscription-stage-card { padding: 0.8rem 0.9rem 0.9rem; border-radius: 0.7rem; border: 1px solid var(--run-line); background: var(--run-soft); }
+        .subscription-stage-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.6rem; }
+        .subscription-stage-card-head h4 { margin: 0; color: var(--run-text); font-size: 0.78rem; font-weight: 800; }
+        .subscription-stage-card-head span { color: var(--run-muted); font-size: 0.7rem; }
+        .subscription-run-raw { margin: 0; padding: 0.85rem 0.95rem; border-radius: 0.65rem; border: 1px solid var(--run-line); background: rgba(2, 6, 23, 0.35); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--run-text); font: 0.76rem/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; }
         /* 订阅记录的主标签是「命中 E1-E3」这类结果文字，比监控页的固定宽度状态词更长。 */
         #subscription-run-list .monitor-run-side { flex: 0 0 auto; max-width: 42%; }
         #subscription-run-list .monitor-run-status { white-space: normal; text-align: right; overflow-wrap: anywhere; }
@@ -270,10 +353,17 @@
         #subscription-run-more-btn.hidden { display: none; }
         .monitor-run-pagination-info { color: var(--run-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
         @media (max-width: 640px) {
-            .subscription-run-modal-shell { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+            .app-dialog-shell.subscription-run-modal-shell { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+            #subscription-run-modal .app-dialog-header { padding: 0.85rem 0.9rem 0.7rem; }
+            #subscription-run-modal .monitor-run-tabs { padding: 0.55rem 0.9rem; }
+            #subscription-run-modal .monitor-run-modal-body { padding: 0.85rem 0.8rem 1.1rem; }
             .subscription-stage-row { grid-template-columns: 4.2rem minmax(0, 1fr); row-gap: 0.2rem; }
-            .subscription-stage-row .monitor-run-meta { grid-column: 1 / -1; }
-            .subscription-event-time { flex-basis: 3.6rem; }
+            .subscription-stage-meta { grid-column: 1 / -1; text-align: left; }
+            .subscription-log-row { grid-template-columns: 3.3rem 0.55rem minmax(0, 1fr); gap: 0.4rem; }
+            .subscription-log-divider,
+            .subscription-log-marker { grid-template-columns: 3.3rem minmax(0, 1fr); gap: 0.4rem; }
+            .subscription-log-time { font-size: 0.64rem; }
+            .subscription-log-card { padding: 0.45rem 0.55rem; }
         }
         @media (max-width: 640px) {
             .monitor-runs-head { flex-direction: column; }
@@ -8805,6 +8895,55 @@
         html.theme-day .monitor-run-detail-row { background: #f8fafc; }
         html.theme-day .monitor-run-detail-row dd { color: #334155; }
         html.theme-day .monitor-legacy-log-body { color: #475569; }
+        html.theme-day #subscription-run-modal .monitor-run-tabs button { color: #64748b; }
+        html.theme-day #subscription-run-modal .monitor-run-tabs button:hover { color: #0f172a; background: #f1f5f9; }
+        html.theme-day #subscription-run-modal .monitor-run-tabs button.is-active { color: #075985; background: #e0f2fe; border-color: #7dd3fc; }
+        html.theme-day .subscription-event-summary { color: #64748b; }
+        html.theme-day .subscription-event-summary strong { color: #1e293b; }
+        html.theme-day .subscription-event-summary-warn { color: #b45309; }
+        html.theme-day .subscription-event-filters { border-color: #dbe4ee; background: #f1f5f9; }
+        html.theme-day .subscription-event-filter { color: #64748b; }
+        html.theme-day .subscription-event-filter.is-active { color: #075985; background: #e0f2fe; box-shadow: inset 0 0 0 1px #7dd3fc; }
+        html.theme-day .subscription-log-time,
+        html.theme-day .subscription-log-kv-key,
+        html.theme-day .subscription-log-tag,
+        html.theme-day .subscription-stage-meta { color: #64748b; }
+        html.theme-day .subscription-log-card { background: #f8fafc; border-color: #e2e8f0; }
+        html.theme-day .subscription-log-card.is-success { background: #f0fdf4; border-color: #bbf7d0; }
+        html.theme-day .subscription-log-card.is-warn { background: #fffbeb; border-color: #fde68a; }
+        html.theme-day .subscription-log-card.is-error { background: #fff1f2; border-color: #fecdd3; }
+        html.theme-day .subscription-log-text,
+        html.theme-day .subscription-log-kv-value { color: #1e293b; }
+        html.theme-day .subscription-log-dot::before { background: #dbe4ee; }
+        html.theme-day .subscription-log-dot::after { box-shadow: 0 0 0 2px #f8fafc; }
+        html.theme-day .subscription-log-divider-body { background: #eff6ff; border-color: #bfdbfe; }
+        html.theme-day .subscription-log-divider-title { color: #075985; }
+        html.theme-day .subscription-log-divider.is-success .subscription-log-divider-body { background: #ecfdf5; border-color: #a7f3d0; }
+        html.theme-day .subscription-log-divider.is-success .subscription-log-divider-title { color: #047857; }
+        html.theme-day .subscription-log-divider.is-warn .subscription-log-divider-body { background: #fffbeb; border-color: #fde68a; }
+        html.theme-day .subscription-log-divider.is-warn .subscription-log-divider-title { color: #b45309; }
+        html.theme-day .subscription-log-divider.is-error .subscription-log-divider-body { background: #fff1f2; border-color: #fecdd3; }
+        html.theme-day .subscription-log-divider.is-error .subscription-log-divider-title { color: #be123c; }
+        html.theme-day .subscription-log-tag { border-color: #cbd5e1; color: #475569; }
+        html.theme-day .subscription-log-marker-body { color: #64748b; }
+        html.theme-day .subscription-log-marker-line { background: #dbe4ee; }
+        html.theme-day .subscription-stage-bar { background: #e2e8f0; }
+        html.theme-day .subscription-overview-hero { background: #f8fafc; border-color: #dbe4ee; }
+        html.theme-day .subscription-overview-status { color: #475569; border-color: #cbd5e1; }
+        html.theme-day .subscription-overview-episodes { color: #0369a1; border-color: #7dd3fc; }
+        html.theme-day .subscription-overview-hero-meta { color: #64748b; }
+        html.theme-day .subscription-overview-error { color: #be123c; }
+        html.theme-day .subscription-metric-card { background: #fff; border-color: #dbe4ee; }
+        html.theme-day .subscription-metric-card dt,
+        html.theme-day .subscription-metric-hint { color: #64748b; }
+        html.theme-day .subscription-metric-card dd { color: #1e293b; }
+        html.theme-day .subscription-metric-card.is-accent { background: #ecfdf5; border-color: #a7f3d0; }
+        html.theme-day .subscription-metric-card.is-error dd { color: #be123c; }
+        html.theme-day .subscription-metric-card.is-warn dd { color: #b45309; }
+        html.theme-day .subscription-stage-card { background: #f8fafc; border-color: #dbe4ee; }
+        html.theme-day .subscription-stage-card-head h4 { color: #1e293b; }
+        html.theme-day .subscription-stage-card-head span { color: #64748b; }
+        html.theme-day .subscription-run-raw { background: #f8fafc; border-color: #dbe4ee; color: #334155; }
         html.theme-day .group-title { color: var(--primary) !important; border-left-color: var(--primary) !important; }
         html.theme-day .ui-checkbox { accent-color: #0284c7; }
         html.theme-day .ui-switch-slider {

@@ -27,6 +27,7 @@
         detailRunId: '',
         detailData: null,
         detailTab: 'overview',
+        eventFilter: 'all',
         detailLoading: false,
         autoTimer: null,
         lastRefreshAt: 0,
@@ -404,6 +405,69 @@
         renderDetail();
     }
 
+    function eventHasIssue(event) {
+        const level = String(event?.level || '').toLowerCase();
+        return level === 'warn' || level === 'error';
+    }
+
+    function eventTone(level, title) {
+        const normalizedLevel = String(level || 'info').toLowerCase();
+        if (normalizedLevel === 'error') return 'is-error';
+        if (normalizedLevel === 'warn') return 'is-warn';
+        const text = String(title || '');
+        if (/(未命中|失败|错误|异常|超时|跳过|无法|未找到)/.test(text)) return '';
+        if (/(导入成功|已移动命中文件|已触发监控精准刷新|已原地改名|执行成功|本轮新增\s*\d+\s*集|已完成|已写入)/.test(text)) {
+            return 'is-success';
+        }
+        return '';
+    }
+
+    /** 把日志里「键: 值 | 键: 值」拆成可换行对齐的字段；普通句子返回 null。 */
+    function splitLogFields(text) {
+        const raw = String(text || '').trim();
+        if (!raw) return null;
+        const parsePart = (part) => {
+            const match = part.match(/^([^:：|]{1,20})[:：]\s*(.+)$/);
+            if (!match) return { value: part };
+            const key = match[1].trim();
+            if (!key || /^https?$/i.test(key) || /^\d+$/.test(key)) return { value: part };
+            return { key, value: match[2].trim() };
+        };
+        const parts = raw.split(/\s*\|\s*/).map((part) => part.trim()).filter(Boolean);
+        if (parts.length > 1) {
+            const fields = parts.map(parsePart);
+            if (fields.some((field) => field.key)) return fields;
+        }
+        const single = parsePart(raw);
+        if (single.key && single.key.length <= 12 && single.value) return [single];
+        return null;
+    }
+
+    /** 原始日志结构：━━【订阅开始 | 任务 | 触发】━━、·· 分节 ··、普通字段行。 */
+    function parseLogEvent(event) {
+        const raw = String(event?.title || '').trim();
+        const level = String(event?.level || '').toLowerCase();
+        const divider = raw.match(/^[━─—=~\-·\s]*【(.+?)】[━─—=~\-·\s]*$/);
+        if (divider) {
+            const parts = divider[1].split('|').map((part) => part.trim()).filter(Boolean);
+            return { kind: 'divider', parts: parts.length ? parts : [divider[1].trim()] };
+        }
+        const marker = raw.match(/^[·•]{1,3}\s*(.+?)\s*[·•]{1,3}$/);
+        if (marker) return { kind: 'marker', title: marker[1].trim() };
+        if (level === 'task-divider' || level === 'section-divider') {
+            return { kind: 'marker', title: raw || '分节' };
+        }
+        return { kind: 'line', raw };
+    }
+
+    function dividerTone(parts) {
+        const text = Array.isArray(parts) ? parts.join(' ') : '';
+        if (/执行失败/.test(text)) return 'is-error';
+        if (/已中断|异常/.test(text)) return 'is-warn';
+        if (/执行成功/.test(text)) return 'is-success';
+        return '';
+    }
+
     function renderStageTimeline(timeline) {
         const stages = Array.isArray(timeline) ? timeline : [];
         if (!stages.length) return '<p class="monitor-run-simple-meta">这次运行没有分阶段记录。</p>';
@@ -413,7 +477,7 @@
                 ${stages
                     .map((stage) => {
                         const width = Math.max(4, Math.round((Number(stage.duration_ms || 0) / maxDuration) * 100));
-                        const tone = stage.errors ? 'is-error' : '';
+                        const tone = stage.errors ? 'is-error' : stage.warnings ? 'is-warn' : '';
                         const extra = [
                             `${stage.count} 条`,
                             stage.errors ? `错误 ${stage.errors}` : '',
@@ -423,9 +487,9 @@
                             .join(' · ');
                         return `
                             <div class="subscription-stage-row ${tone}">
-                                <span>${esc(stage.label)}</span>
+                                <span class="subscription-stage-label">${esc(stage.label)}</span>
                                 <span class="subscription-stage-bar"><span style="width:${width}%"></span></span>
-                                <span class="monitor-run-meta">${esc(extra)} · ${esc(formatDuration(stage.duration_ms))}</span>
+                                <span class="subscription-stage-meta">${esc(extra)} · ${esc(formatDuration(stage.duration_ms))}</span>
                             </div>
                         `;
                     })
@@ -440,26 +504,113 @@
         const outcome = outcomeOf(run);
         const errorLine = String(run.error_text || '').trim();
         const unit = run.media_type === 'tv' ? '集' : '部';
-        const hitText = Number(run.hit_count || 0) > 0 ? `${Number(run.hit_count)} ${unit}` : '—';
+        const hitCount = Number(run.hit_count || 0);
+        const hitText = hitCount > 0 ? `${hitCount} ${unit}` : '—';
+        const hitEpisodes = String(run.hit_episodes || '').trim();
         const statusLine =
             run.status === 'completed' && run.status_label
                 ? `执行状态：${run.status_label}`
                 : '';
+        const metrics = [
+            { label: `命中${unit}`, value: hitText, hint: hitEpisodes, tone: hitCount > 0 ? 'is-accent' : '' },
+            { label: '入库事件', value: Number(counters.imported || 0), hint: '', tone: '' },
+            { label: '导入失败', value: Number(counters.failed || 0), hint: '', tone: Number(counters.failed || 0) > 0 ? 'is-error' : '' },
+            { label: '错误日志', value: Number(counters.errors || 0), hint: '', tone: Number(counters.errors || 0) > 0 ? 'is-error' : '' },
+            { label: '警告日志', value: Number(counters.warnings || 0), hint: '', tone: Number(counters.warnings || 0) > 0 ? 'is-warn' : '' },
+            { label: '总用时', value: formatDuration(run.duration_ms), hint: '', tone: '' },
+        ];
         return `
-            <div class="monitor-run-simple">
-                <p class="monitor-run-simple-summary ${outcome.tone}">${esc(outcome.label)}</p>
-                ${statusLine && String(run.hit_state || '') ? `<p class="monitor-run-simple-meta">${esc(statusLine)}</p>` : ''}
-                ${errorLine ? `<p class="monitor-run-simple-meta tone-error">失败原因：${esc(errorLine)}</p>` : ''}
-                <dl class="monitor-run-simple-metrics">
-                    <div><dt>命中${unit}</dt><dd>${esc(hitText)}</dd></div>
-                    <div><dt>入库事件</dt><dd>${Number(counters.imported || 0)}</dd></div>
-                    <div><dt>导入失败</dt><dd>${Number(counters.failed || 0)}</dd></div>
-                    <div><dt>错误日志</dt><dd>${Number(counters.errors || 0)}</dd></div>
-                    <div><dt>警告日志</dt><dd>${Number(counters.warnings || 0)}</dd></div>
-                    <div><dt>总用时</dt><dd>${esc(formatDuration(run.duration_ms))}</dd></div>
+            <div class="subscription-overview">
+                <section class="subscription-overview-hero ${outcome.tone}">
+                    <div class="subscription-overview-hero-main">
+                        <span class="subscription-overview-outcome">${esc(outcome.label)}</span>
+                        ${statusLine && String(run.hit_state || '') ? `<span class="subscription-overview-status">${esc(statusLine)}</span>` : ''}
+                        ${hitEpisodes ? `<span class="subscription-overview-episodes">${esc(hitEpisodes)}</span>` : ''}
+                    </div>
+                    <div class="subscription-overview-hero-meta">
+                        <span>触发 ${esc(run.trigger_label || '--')}</span>
+                        <span>${esc(formatClock(run.started_at))}</span>
+                    </div>
+                    ${errorLine ? `<p class="subscription-overview-error">失败原因：${esc(errorLine)}</p>` : ''}
+                </section>
+                <dl class="subscription-metric-grid">
+                    ${metrics
+                        .map(
+                            (item) => `
+                                <div class="subscription-metric-card ${item.tone}">
+                                    <dt>${esc(item.label)}</dt>
+                                    <dd>${esc(item.value)}</dd>
+                                    ${item.hint ? `<span class="subscription-metric-hint">${esc(item.hint)}</span>` : ''}
+                                </div>
+                            `
+                        )
+                        .join('')}
                 </dl>
-                <p class="monitor-run-simple-meta">阶段时间线（按该阶段首末日志的时间差估算）</p>
-                ${renderStageTimeline(data?.timeline)}
+                <section class="subscription-stage-card">
+                    <div class="subscription-stage-card-head">
+                        <h4>阶段时间线</h4>
+                        <span>按该阶段首末日志的时间差估算</span>
+                    </div>
+                    ${renderStageTimeline(data?.timeline)}
+                </section>
+            </div>
+        `;
+    }
+
+    function renderLogEvent(event) {
+        const level = String(event?.level || 'info').toLowerCase();
+        const parsed = parseLogEvent(event);
+        const time = formatClock(event.created_at).split(' ')[1] || '';
+        if (parsed.kind === 'divider') {
+            const tone = dividerTone(parsed.parts);
+            return `
+                <div class="subscription-log-divider ${tone}">
+                    <span class="subscription-log-time">${esc(time)}</span>
+                    <div class="subscription-log-divider-body">
+                        <span class="subscription-log-divider-title">${esc(parsed.parts[0] || '')}</span>
+                        ${parsed.parts
+                            .slice(1)
+                            .map((part) => `<span class="subscription-log-tag">${esc(part)}</span>`)
+                            .join('')}
+                    </div>
+                </div>
+            `;
+        }
+        if (parsed.kind === 'marker') {
+            return `
+                <div class="subscription-log-marker">
+                    <span class="subscription-log-time">${esc(time)}</span>
+                    <div class="subscription-log-marker-body">
+                        <span>${esc(parsed.title)}</span>
+                        <i class="subscription-log-marker-line" aria-hidden="true"></i>
+                    </div>
+                </div>
+            `;
+        }
+        const rawTitle = parsed.raw || '';
+        const fields = splitLogFields(rawTitle);
+        const body = fields
+            ? `<div class="subscription-log-fields">${fields
+                  .map((field) =>
+                      field.key
+                          ? `<span class="subscription-log-field"><span class="subscription-log-kv-key">${esc(field.key)}</span><span class="subscription-log-kv-value">${esc(field.value)}</span></span>`
+                          : `<span class="subscription-log-field"><span class="subscription-log-kv-value">${esc(field.value)}</span></span>`
+                  )
+                  .join('')}</div>`
+            : `<div class="subscription-log-text">${esc(rawTitle)}</div>`;
+        const tone = eventTone(level, rawTitle);
+        const stageLabel = String(event?.stage_label || '').trim();
+        const stageChip = stageLabel && stageLabel !== '其他'
+            ? `<span class="subscription-event-stage">${esc(stageLabel)}</span>`
+            : '';
+        return `
+            <div class="subscription-log-row ${tone}">
+                <span class="subscription-log-time">${esc(time)}</span>
+                <span class="subscription-log-dot" aria-hidden="true"></span>
+                <div class="subscription-log-card ${tone}">
+                    ${stageChip}
+                    <div class="subscription-log-main">${body}</div>
+                </div>
             </div>
         `;
     }
@@ -467,24 +618,36 @@
     function renderEvents(data) {
         const events = Array.isArray(data?.events) ? data.events : [];
         if (!events.length) return '<div class="monitor-run-empty">这次运行没有留下事件。</div>';
-        const rows = events
-            .map((event) => {
-                const level = String(event.level || 'info').toLowerCase();
-                const tone = level === 'error' ? 'is-error' : level === 'warn' ? 'is-warn' : '';
-                const time = formatClock(event.created_at).split(' ')[1] || '';
-                return `
-                    <div class="subscription-event-row ${tone}">
-                        <span class="subscription-event-time">${esc(time)}</span>
-                        <span class="subscription-event-stage">${esc(event.stage_label || '其他')}</span>
-                        <span class="subscription-event-text">${esc(event.title || '')}</span>
-                    </div>
-                `;
-            })
-            .join('');
+        const issueCount = events.filter(eventHasIssue).length;
+        const filter = state.eventFilter === 'issues' && issueCount > 0 ? 'issues' : 'all';
+        const visible = filter === 'issues' ? events.filter(eventHasIssue) : events;
+        const rows = visible.map(renderLogEvent).join('');
         const truncated = data?.event_truncated
             ? `<p class="monitor-run-simple-meta">仅显示前 ${events.length} 条，共 ${Number(data.event_total || 0)} 条。</p>`
             : '';
-        return `<div class="subscription-event-list">${rows}</div>${truncated}`;
+        return `
+            <div class="subscription-event-toolbar">
+                <div class="subscription-event-summary">
+                    <span><strong>${events.length}</strong> 条事件</span>
+                    ${
+                        issueCount
+                            ? `<span class="subscription-event-summary-warn">警告 / 错误 <strong>${issueCount}</strong></span>`
+                            : '<span>没有警告或错误</span>'
+                    }
+                </div>
+                <div class="subscription-event-filters" role="group" aria-label="筛选事件">
+                    <button type="button" class="subscription-event-filter ${filter === 'all' ? 'is-active' : ''}" onclick="setSubscriptionEventFilter('all')">全部</button>
+                    <button type="button" class="subscription-event-filter ${filter === 'issues' ? 'is-active' : ''}" onclick="setSubscriptionEventFilter('issues')" ${issueCount ? '' : 'disabled'}>仅看问题${issueCount ? ` ${issueCount}` : ''}</button>
+                </div>
+            </div>
+            <div class="subscription-event-list">${rows}</div>
+            ${truncated}
+        `;
+    }
+
+    function setSubscriptionEventFilter(filter) {
+        state.eventFilter = filter === 'issues' ? 'issues' : 'all';
+        renderDetail();
     }
 
     function renderRaw(data) {
@@ -492,7 +655,7 @@
         const lines = events.map((event) => {
             const stamp = String(event.created_at || '').replace('T', ' ');
             const level = String(event.level || 'info').toUpperCase();
-            const prefix = level === 'INFO' || level === 'TASK-DIVIDER' ? '' : `[${level}] `;
+            const prefix = level === 'INFO' || level === 'TASK-DIVIDER' || level === 'SECTION-DIVIDER' ? '' : `[${level}] `;
             return `${stamp} ${prefix}${event.title || ''}`;
         });
         return `<pre class="subscription-run-raw">${esc(lines.join('\n') || '没有可显示的原始输出')}</pre>`;
@@ -545,6 +708,7 @@
         state.detailRunId = normalized;
         state.detailData = null;
         state.detailTab = 'overview';
+        state.eventFilter = 'all';
         window.showLockedModal('subscription-run-modal');
         void refreshSubscriptionRunDetail();
     }
@@ -798,6 +962,7 @@
     window.closeSubscriptionRunDetail = closeSubscriptionRunDetail;
     window.refreshSubscriptionRunDetail = refreshSubscriptionRunDetail;
     window.switchSubscriptionRunTab = switchSubscriptionRunTab;
+    window.setSubscriptionEventFilter = setSubscriptionEventFilter;
     window.openSubscriptionLegacyLogs = openSubscriptionLegacyLogs;
     window.closeSubscriptionLegacyLogs = closeSubscriptionLegacyLogs;
     window.clearSubscriptionLegacyLogs = clearSubscriptionLegacyLogs;

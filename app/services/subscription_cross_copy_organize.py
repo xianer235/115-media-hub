@@ -231,6 +231,7 @@ async def locate_subscription_imported_files(
     except Exception:
         return []
     by_key: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    by_name: Dict[str, Dict[str, Any]] = {}
     for item in listed if isinstance(listed, list) else []:
         if not isinstance(item, dict) or bool(item.get("is_dir", False)):
             continue
@@ -242,10 +243,15 @@ async def locate_subscription_imported_files(
         except (TypeError, ValueError):
             size = 0
         by_key[(name, size)] = item
+        by_name[name] = item
     normalized_parent = normalize_relative_path(str(target_savepath or "").strip())
     located: List[Dict[str, Any]] = []
     for name, size in wanted:
         item = by_key.get((name, size))
+        # 旧版本保存的分享选集条目没带大小（size=0），精确匹配永远落空；此时按文件名兜底。
+        # 同一目录里 115 不允许重名，按名定位不会认错文件。
+        if not item and size <= 0:
+            item = by_name.get(name)
         if not item:
             continue
         fid = str(item.get("fid", "") or item.get("id", "") or "").strip()
@@ -257,7 +263,7 @@ async def locate_subscription_imported_files(
                 "cid": fid,
                 "name": name,
                 "is_dir": False,
-                "size": size,
+                "size": max(0, int(item.get("size", 0) or 0)) or size,
                 "parent_id": str(target_cid or "").strip() or "0",
                 "parent_path": normalized_parent,
             }

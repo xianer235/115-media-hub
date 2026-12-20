@@ -97,6 +97,86 @@ vm.runInContext(fs.readFileSync({json.dumps(str(RUNS_PATH))}, 'utf8'), context);
     return json.loads(completed.stdout)
 
 
+def _run_detail_script():
+    """实跑详情弹窗渲染：分节/字段折叠、仅看问题筛选、概要卡片。"""
+    script = f"""
+const fs = require('fs');
+const vm = require('vm');
+
+const elements = {{}};
+function makeEl(id) {{
+  if (!elements[id]) {{
+    const classes = new Set();
+    elements[id] = {{
+      id, value: '', innerText: '', innerHTML: '', disabled: false, dataset: {{}},
+      classList: {{
+        add: (name) => classes.add(name),
+        remove: (name) => classes.delete(name),
+        contains: (name) => classes.has(name),
+        toggle: (name, force) => {{
+          const on = force === undefined ? !classes.has(name) : !!force;
+          if (on) classes.add(name); else classes.delete(name);
+          return on;
+        }},
+      }},
+    }};
+  }}
+  return elements[id];
+}}
+
+const detail = {{
+  ok: true,
+  run: {{ id: 'sub-1', task_name: '仙逆', media_type: 'tv', status: 'completed', status_label: '执行成功', hit_state: 'hit', hit_label: '命中 E172', hit_count: 1, hit_episodes: 'E172', duration_ms: 150000, trigger_label: '定时', started_at: '2026-12-20T00:20:18' }},
+  counters: {{ imported: 1, failed: 0, errors: 0, warnings: 1 }},
+  timeline: [
+    {{ stage: 'prepare', label: '准备', count: 3, errors: 0, warnings: 0, duration_ms: 1200 }},
+    {{ stage: 'search', label: '搜索', count: 10, errors: 0, warnings: 1, duration_ms: 41200 }},
+  ],
+  events: [
+    {{ created_at: '2026-12-20T00:20:18', level: 'info', stage_label: '其他', title: '━━━━━━━━━━【订阅开始 | 仙逆 | 时段定时触发】━━━━━━━━━━' }},
+    {{ created_at: '2026-12-20T00:20:22', level: 'section-divider', stage_label: '其他', title: '·· 任务信息 ··' }},
+    {{ created_at: '2026-12-20T00:20:22', level: 'info', stage_label: '其他', title: '保存路径: 115连载中/仙逆 | 执行批次: sub-1' }},
+    {{ created_at: '2026-12-20T00:20:23', level: 'warn', stage_label: '搜索', title: '候选资源 #1 未完成分享清单精细识别，已跳过' }},
+    {{ created_at: '2026-12-20T00:20:25', level: 'info', stage_label: '候选导入', title: '候选资源 #1 导入成功：仙逆 4K 第172集' }},
+  ],
+}};
+
+const context = {{
+  URLSearchParams,
+  window: {{
+    setInterval: () => 1,
+    clearInterval: () => {{}},
+    showToast: () => {{}},
+    showLockedModal: () => {{}},
+    hideLockedModal: () => {{}},
+    MediaHubApi: {{
+      getJson: async () => detail,
+      postJson: async () => ({{ ok: true }}),
+    }},
+  }},
+  document: {{ getElementById: (id) => makeEl(id), hidden: false }},
+}};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(RUNS_PATH))}, 'utf8'), context);
+
+(async () => {{
+  context.window.openSubscriptionRunDetail('sub-1');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  context.window.switchSubscriptionRunTab('events');
+  const eventsHtml = elements['subscription-run-modal-body'].innerHTML;
+  context.window.setSubscriptionEventFilter('issues');
+  const issuesHtml = elements['subscription-run-modal-body'].innerHTML;
+  context.window.switchSubscriptionRunTab('overview');
+  const overviewHtml = elements['subscription-run-modal-body'].innerHTML;
+  process.stdout.write(JSON.stringify({{ eventsHtml, issuesHtml, overviewHtml }}));
+}})().catch((error) => {{ console.error(error); process.exit(1); }});
+"""
+    completed = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)
+    if completed.returncode != 0:
+        raise AssertionError(completed.stderr.strip())
+    return json.loads(completed.stdout)
+
+
 class SubscriptionRunsPaginationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -130,6 +210,35 @@ class SubscriptionRunsPaginationTest(unittest.TestCase):
         back = self.pages["back"]
         self.assertEqual(back["label"], "第 1 页")
         self.assertNotIn("cursor=", back["calls"][-1])
+
+
+class SubscriptionRunsDetailRenderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.detail = _run_detail_script()
+
+    def test_events_are_structured_from_raw_log_lines(self):
+        html = self.detail["eventsHtml"]
+        self.assertIn("subscription-log-divider", html)
+        self.assertIn("subscription-log-marker", html)
+        self.assertIn("subscription-log-fields", html)
+        self.assertIn("subscription-log-kv-key", html)
+        self.assertIn("is-warn", html)
+        self.assertIn("is-success", html)
+        self.assertIn("仅看问题 1", html)
+
+    def test_issue_filter_keeps_only_problem_events(self):
+        html = self.detail["issuesHtml"]
+        self.assertEqual(html.count("subscription-log-row"), 1)
+        self.assertIn("is-warn", html)
+        self.assertNotIn("subscription-log-divider", html)
+
+    def test_overview_renders_metric_cards(self):
+        html = self.detail["overviewHtml"]
+        self.assertIn("subscription-overview-hero", html)
+        self.assertEqual(html.count("subscription-metric-card"), 6)
+        self.assertIn("命中集", html.replace(" ", ""))
+        self.assertIn("1集", html.replace(" ", ""))
 
 
 class SubscriptionRunsTemplateTest(unittest.TestCase):
