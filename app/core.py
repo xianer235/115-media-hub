@@ -7822,6 +7822,7 @@ def format_monitor_trigger(trigger: str) -> str:
         "manual": "手动触发",
         "webhook": "Webhook 触发",
         "resource": "资源中心触发",
+        "subscription": "订阅任务",
         "cron": "定时触发",
         "queued": "队列触发",
         "change": "刮削变更同步",
@@ -7909,7 +7910,7 @@ async def write_monitor_task_header(
         ),
         "info",
     )
-    if payload and trigger in ("webhook", "resource"):
+    if payload and trigger in ("webhook", "resource", "subscription"):
         title = str(payload.get("title", "") or "").strip()
         sharetitle = normalize_relative_path(payload.get("sharetitle", ""))
         if sharetitle and is_resource_title_link_like(sharetitle):
@@ -7923,7 +7924,11 @@ async def write_monitor_task_header(
         if refresh_target_type:
             webhook_bits.append(f"类型: {refresh_target_type}")
         if webhook_bits:
-            prefix = "Webhook" if trigger == "webhook" else "资源导入"
+            prefix = (
+                "Webhook"
+                if trigger == "webhook"
+                else ("资源导入" if trigger == "resource" else "订阅入库")
+            )
             await write_monitor_log(f"{prefix}: {' | '.join(webhook_bits)}", "info")
     elif payload and trigger == "manual":
         savepaths = payload.get("savepaths")

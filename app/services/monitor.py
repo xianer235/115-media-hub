@@ -180,7 +180,7 @@ def build_monitor_scope_line(
     if manual_scope_count > 0:
         return f"范围: 需补扫首层分支 {max(0, int(manual_scope_count or 0))} 条"
     normalized_trigger = str(trigger or "").strip().lower()
-    if normalized_trigger in ("webhook", "resource"):
+    if normalized_trigger in ("webhook", "resource", "subscription"):
         raw_hint = str(hinted_path or "").strip()
         path = normalize_remote_path(raw_hint) if raw_hint else ""
         return f"范围: {path}" if raw_hint and path else f"范围: 全任务 {scan_path}"
@@ -755,9 +755,13 @@ async def run_monitor_task(
         refresh_source_label = ""
         hinted_path = ""
         resolved_paths: List[str] = []
-        if trigger in ("webhook", "resource") and payload:
+        if trigger in ("webhook", "resource", "subscription") and payload:
             hinted_path = extract_webhook_refresh_path(task, payload, cfg)
-            source_label = "Webhook" if trigger == "webhook" else "资源导入"
+            source_label = (
+                "Webhook"
+                if trigger == "webhook"
+                else ("资源导入" if trigger == "resource" else "订阅入库")
+            )
             refresh_source_label = source_label
             if hinted_path:
                 start_remote_paths = [hinted_path]
@@ -2081,6 +2085,7 @@ def _pick_monitor_trigger(existing_trigger: str, new_trigger: str) -> str:
         "cron": 1,
         "manual": 2,
         "resource": 3,
+        "subscription": 4,
         "webhook": 4,
         "change": 5,
     }

@@ -493,6 +493,48 @@ class MonitorDirScanTest(unittest.TestCase):
         self.assertEqual(len(queued), 1)
         self.assertEqual(queued[0]["payload"]["savepaths"], ["Library/SeriesA", "Library/SeriesB"])
 
+    def test_subscription_savepath_refresh_scans_target_and_bypasses_mtime_skip(self):
+        """订阅入库触发按 savepath 精准刷新，且不受第一层目录 mtime 跳过影响。"""
+        task = self._task(skip_by_dir_mtime=True)
+        show_rel = "Library/ShowA (2025) [tmdbid-1]"
+        season_rel = f"{show_rel}/Season 01"
+        # 第一层剧文件夹时间未变化：整任务扫描会把它当“未变化目录”跳过整棵子树。
+        self._insert_monitor_dir("ShowA (2025) [tmdbid-1]", remote_modified="t0", entry_modified="t1")
+        path_results = {
+            "/115/Library": ("", [_dir_item("ShowA (2025) [tmdbid-1]", "t1")]),
+            "/115/Library/ShowA (2025) [tmdbid-1]": ("t0", [_dir_item("Season 01", "t0")]),
+            "/115/Library/ShowA (2025) [tmdbid-1]/Season 01": (
+                "t2",
+                [_file_item("ShowA - S01E02.mkv", "t2")],
+            ),
+        }
+
+        call_log = self._run_monitor(
+            path_results,
+            task=task,
+            trigger="subscription",
+            payload={"savepath": season_rel, "title": "订阅批次收口"},
+        )
+
+        self.assertIn("/115/Library/ShowA (2025) [tmdbid-1]/Season 01", call_log)
+        self.assertNotIn("/115/Library", call_log)
+        self.assertTrue(
+            os.path.exists(
+                strm_files.managed_strm_file_path(
+                    f"{season_rel}/ShowA - S01E02.mkv",
+                    root=self.strm_root,
+                )
+            )
+        )
+        self.assertIn(f"{season_rel}/ShowA - S01E02.mkv", self._list_monitor_files())
+
+    def test_subscription_trigger_priority_survives_queue_merge(self):
+        """订阅触发与排队中的普通触发合并时不能被降级，避免退回全任务扫描。"""
+        self.assertEqual(monitor._pick_monitor_trigger("queued", "subscription"), "subscription")
+        self.assertEqual(monitor._pick_monitor_trigger("subscription", "queued"), "subscription")
+        self.assertEqual(monitor._pick_monitor_trigger("manual", "subscription"), "subscription")
+        self.assertEqual(monitor._pick_monitor_trigger("subscription", "change"), "change")
+
 
 if __name__ == "__main__":
     unittest.main()
