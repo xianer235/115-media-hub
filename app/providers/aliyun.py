@@ -216,8 +216,21 @@ class AliyunProvider(CloudProvider):
         super().__init__()
         self._access_token = None
         self._token_expiry = 0.0
+        self._refresh_source = ""
         self._drive_id = None
         self._token_lock = threading.Lock()
+
+    def reset_auth_cache(self) -> None:
+        """清空内存中的 access_token / drive_id 缓存。
+
+        重新扫码、切回网页版登录或手动改凭证后必须调用：否则刷新模式会继续用
+        旧的 access_token（最多两小时），甚至把旧账号的 drive_id 沿用到新凭证。
+        """
+        with self._token_lock:
+            self._access_token = None
+            self._token_expiry = 0.0
+            self._refresh_source = ""
+            self._drive_id = None
 
     def _ensure_access_token(self, refresh_token: str) -> str:
         now = time.time()
@@ -251,8 +264,12 @@ class AliyunProvider(CloudProvider):
                 self._access_token = stored_access
                 self._token_expiry = expires_at or now + 30 * 86400
                 return stored_access
-            # refresh 模式：内存缓存有效则直接复用
-            if self._access_token and now < self._token_expiry - 60:
+            # refresh 模式：内存缓存有效且来源同一 refresh_token 才复用
+            if (
+                self._access_token
+                and self._refresh_source == refresh_token
+                and now < self._token_expiry - 60
+            ):
                 return self._access_token
             last_error = None
             # 官方 Open API 优先（公开客户端 + client_id）；其余阿里云盘自有域名端点保留作回退，
@@ -283,6 +300,7 @@ class AliyunProvider(CloudProvider):
                     token = data.get("access_token")
                     if token:
                         self._access_token = token
+                        self._refresh_source = refresh_token
                         self._token_expiry = now + int(data.get("expires_in", 7200))
                         drive_id = str(data.get("default_drive_id", "") or "").strip()
                         if drive_id:

@@ -172,3 +172,13 @@ def build_aliyun_refresh_payload(refresh_token: str) -> Dict[str, Any]:
         "grant_type": "refresh_token",
         "refresh_token": str(refresh_token or "").strip(),
     }
+
+def is_aliyun_access_token(value: Any) -> bool:
+    """判断粘贴的阿里凭证是否属于开放平台 OAuth access_token（JWT 形态）。
+
+    官方 OAuth 扫码拿到的是 30 天有效期的 access_token（``eyJ`` 开头、两段点分）；
+    网页版登录 / 手动备用拿到的是 refresh_token（无点分的随机串）。设置页只让用户
+    粘贴一个凭证框，由这里决定写入哪种令牌模式，避免旧 access_token 模式残留。
+    """
+    token = str(value or "").strip()
+    return token.startswith("eyJ") and token.count(".") == 2

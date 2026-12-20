@@ -17,7 +17,13 @@ from ..http_utils import http_request_bytes
 from ..providers.registry import get_or_none as _get_provider_or_none
 from ..services import ai_match as ai_match_service
 from ..services import emby_bridge as emby_bridge_service
-from ..providers.aliyun_oauth import create_aliyun_oauth_session, exchange_aliyun_code
+from ..providers.aliyun_oauth import (
+    create_aliyun_oauth_session,
+    exchange_aliyun_code,
+    is_aliyun_access_token,
+)
+from ..providers.aliyun_qr import create_aliyun_qr_session, query_aliyun_qr_status
+from ..qr_svg import build_qr_svg
 from ..providers.pan115_qr import (
     build_115_qrcode_image_url,
     get_115_qr_apps,
@@ -40,6 +46,36 @@ from ..services.local_storage import (
 )
 
 router = APIRouter()
+
+
+def _reset_aliyun_provider_auth_cache() -> None:
+    """阿里凭证变化后清掉 provider 内存缓存（旧 access_token / drive_id 不能沿用）。"""
+    provider = _get_provider_or_none("aliyun")
+    reset = getattr(provider, "reset_auth_cache", None) if provider is not None else None
+    if callable(reset):
+        try:
+            reset()
+        except Exception:
+            pass
+
+
+def _apply_aliyun_pasted_token_mode(merged_cfg: Dict[str, Any], incoming_payload: Dict[str, Any]) -> bool:
+    """按设置页手动粘贴的阿里凭证形态切换令牌模式，返回是否粘贴了新凭证。
+
+    旧扫码 access_token（JWT）→ 开放平台模式 + 30 天过期时间；
+    其余（网页版 refresh_token）→ 网页会话模式（支持分享转存、可自动刷新）。
+    不返回 False 时不清缓存；粘贴了（哪怕值相同）都按新凭证重置。
+    """
+    token = str(incoming_payload.get("aliyun_refresh_token", "") or "").strip()
+    if not token:
+        return False
+    if is_aliyun_access_token(token):
+        merged_cfg["aliyun_token_is_access"] = True
+        merged_cfg["aliyun_access_expires_at"] = time.time() + 30 * 86400
+    else:
+        merged_cfg["aliyun_token_is_access"] = False
+        merged_cfg["aliyun_access_expires_at"] = 0
+    return True
 
 
 async def _run_postsave_health_checks() -> None:
@@ -119,7 +155,14 @@ async def save_settings_endpoint(request: Request) -> Dict[str, Any]:
         normalize_subscription_task(task)
         for task in subscription_tasks_payload
     ]
+    # 设置页手动粘贴阿里凭证时按凭证形态切换令牌模式：旧扫码 access_token（JWT）仍是
+    # 开放平台模式，其余按网页版 refresh_token 保存（支持分享转存、可自动刷新）。
+    # 否则之前点过扫码授权后 aliyun_token_is_access 残留 true，粘贴 refresh_token 会被
+    # 当成 access_token 直接发出去。
+    aliyun_token_pasted = _apply_aliyun_pasted_token_mode(merged_cfg, incoming_payload)
     save_config(merged_cfg)
+    if aliyun_token_pasted:
+        _reset_aliyun_provider_auth_cache()
     saved_cfg = get_config()
     # 跨盘复制并发（全局任务数 / 单任务下载并行）保存即生效；调大时顺手补派发排队任务。
     try:
@@ -574,6 +617,7 @@ async def post_aliyun_oauth_complete(request: Request) -> JSONResponse:
         cfg["aliyun_token_is_access"] = False
         cfg["aliyun_access_expires_at"] = 0
     save_config(cfg)
+    _reset_aliyun_provider_auth_cache()
 
     provider = _get_provider_or_none("aliyun")
     probe_ok = False
@@ -590,6 +634,69 @@ async def post_aliyun_oauth_complete(request: Request) -> JSONResponse:
         "ok": True,
         "probe_ok": probe_ok,
         "message": "阿里云盘授权成功，已保存访问凭证" + ("，连接检测成功" if probe_ok else "，连接检测失败，请检查"),
+    })
+
+
+@router.get("/settings/providers/aliyun/qrcode/start")
+async def get_aliyun_qrcode_start(request: Request) -> JSONResponse:
+    """网页版扫码登录第一步：生成二维码会话并返回内联 SVG。"""
+    try:
+        session = await asyncio.to_thread(create_aliyun_qr_session)
+        qr_svg = build_qr_svg(session["code_content"])
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    return JSONResponse(content={
+        "ok": True,
+        "host": session["host"],
+        "t": session["t"],
+        "ck": session["ck"],
+        "qr_svg": qr_svg,
+    })
+
+
+@router.get("/settings/providers/aliyun/qrcode/status")
+async def get_aliyun_qrcode_status(request: Request) -> JSONResponse:
+    """网页版扫码登录第二步：轮询状态；确认后直接保存 refresh_token（网页会话模式）。"""
+    token_t = request.query_params.get("t", "").strip()
+    token_ck = request.query_params.get("ck", "").strip()
+    host = request.query_params.get("host", "").strip()
+    if not token_t or not token_ck:
+        return JSONResponse(content={"ok": False, "error": "缺少二维码参数"})
+    try:
+        result = await asyncio.to_thread(query_aliyun_qr_status, token_t, token_ck, host)
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    status = str(result.get("status", "") or "")
+    if status != "confirmed":
+        payload = {"ok": True, "status": status}
+        if result.get("raw_status"):
+            payload["raw_status"] = result["raw_status"]
+        return JSONResponse(content=payload)
+
+    refresh_token = str(result.get("refresh_token", "") or "").strip()
+    cfg = get_config()
+    cfg["aliyun_refresh_token"] = refresh_token
+    cfg["aliyun_token_is_access"] = False
+    cfg["aliyun_access_expires_at"] = 0
+    save_config(cfg)
+    _reset_aliyun_provider_auth_cache()
+
+    provider = _get_provider_or_none("aliyun")
+    probe_ok = False
+    if provider is not None:
+        try:
+            probe_ok = await asyncio.to_thread(provider.probe_connectivity, refresh_token)
+        except Exception:
+            probe_ok = False
+    mark_cookie_health_checking("aliyun", trigger="qrcode_login")
+    submit_background(_run_postsave_health_checks, label="postsave-health-checks")
+    return JSONResponse(content={
+        "ok": True,
+        "status": "confirmed",
+        "probe_ok": probe_ok,
+        "nickname": str(result.get("nickname", "") or "").strip(),
+        "message": "阿里云盘网页版登录成功，已保存 refresh_token"
+        + ("，连接检测成功" if probe_ok else "，连接检测失败，请检查"),
     })
 
 

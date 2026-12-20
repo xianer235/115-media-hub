@@ -203,5 +203,61 @@ class AliyunAccessTokenModeTest(unittest.TestCase):
         self.assertEqual(token, "refreshed_at")
 
 
+class AliyunTokenShapeTest(unittest.TestCase):
+    def test_jwt_like_token_is_access_token(self):
+        self.assertTrue(aliyun_oauth.is_aliyun_access_token("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.sig"))
+
+    def test_opaque_refresh_token_is_not_access_token(self):
+        self.assertFalse(aliyun_oauth.is_aliyun_access_token("0123456789abcdef0123456789abcdef"))
+        self.assertFalse(aliyun_oauth.is_aliyun_access_token("eyJonly-one-part"))
+        self.assertFalse(aliyun_oauth.is_aliyun_access_token(""))
+        self.assertFalse(aliyun_oauth.is_aliyun_access_token(None))
+
+
+class AliyunAuthCacheTest(unittest.TestCase):
+    def test_reset_auth_cache_clears_token_and_drive(self):
+        provider = aliyun.AliyunProvider()
+        provider._access_token = "at"
+        provider._token_expiry = time.time() + 3600
+        provider._refresh_source = "rt"
+        provider._drive_id = "drive-1"
+        provider.reset_auth_cache()
+        self.assertIsNone(provider._access_token)
+        self.assertEqual(provider._token_expiry, 0.0)
+        self.assertEqual(provider._refresh_source, "")
+        self.assertIsNone(provider._drive_id)
+
+    def test_refresh_cache_is_scoped_to_same_refresh_token(self):
+        provider = aliyun.AliyunProvider()
+        provider._access_token = "old_at"
+        provider._token_expiry = time.time() + 3600
+        provider._refresh_source = "rt_old"
+        fake_cfg = {"aliyun_token_is_access": False}
+
+        def fake_post(url, data=None, json=None, headers=None, timeout=None):
+            self.assertIn("openapi.alipan.com", url)
+            return mock.Mock(
+                raise_for_status=mock.Mock(),
+                json=mock.Mock(return_value={"access_token": "new_at", "expires_in": 7200}),
+            )
+
+        with mock.patch("app.core.get_config", return_value=fake_cfg), mock.patch("requests.post", side_effect=fake_post) as post:
+            token = provider._ensure_access_token("rt_new")
+        self.assertEqual(token, "new_at")
+        self.assertEqual(provider._refresh_source, "rt_new")
+        post.assert_called_once()
+
+    def test_refresh_cache_reused_for_same_refresh_token(self):
+        provider = aliyun.AliyunProvider()
+        provider._access_token = "cached_at"
+        provider._token_expiry = time.time() + 3600
+        provider._refresh_source = "rt_same"
+        with mock.patch("app.core.get_config", return_value={"aliyun_token_is_access": False}), \
+             mock.patch("requests.post") as post:
+            token = provider._ensure_access_token("rt_same")
+        self.assertEqual(token, "cached_at")
+        post.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

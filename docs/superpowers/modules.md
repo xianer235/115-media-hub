@@ -114,7 +114,7 @@
 - **用途**：全局配置与运维入口：认证、签到、通知、代理、安全、AI、版本。
 - **入口**：页面「参数配置」；`/get_settings`、`/save_settings`、`/settings/...`。
 - **分区**：8 个（网盘与账号 / 通知推送 / 网络代理 / **STRM 设置** / **Seerr 与影视库** / 资源来源与订阅 / 元数据与识别 / 账号与存储）。**STRM 设置在 0.16.9 从原来的「播放与点播」拆出**，只放对外访问地址、限频/缓存与扫描后缀；Seerr 点播与影视库接入同属另一个分区。**影视库接入是库列表**（0.16.23 起）：卡片由 JS 渲染（`renderMediaLibraries` / `addMediaLibrary` / `removeMediaLibrary` / `testMediaLibrary`），新增库在保存前就能测试；一级界面只留字段名，长说明一律收进字段旁的 `i`（`showHelp` / `showHelpHtml`），不要再往页面上平铺大段文案。
-- **会做**：网盘认证（115 扫码或手动 Cookie、阿里云盘官方 OAuth、其余 Cookie / 凭证）、Cookie 体检与凭证复制、115 每日签到开关与手动签到、企业微信通知（四个场景开关：订阅更新成功、文件夹监控生成成功、跨盘复制按任务来源分订阅补源/手动复制；渠道配置共用，场景开关互不影响）、TG 代理与 PanSou / AI 连通测试、后台安全（登录密码、全局 `webhook_secret`）、本地暂存目录管理（单个容器内目录 `cross_copy_temp_dir`，空 = 默认 `/app/config/cross_copy_tmp`；保存前探测存在/可写/剩余空间；旧版「位置列表」配置读取时一次性迁移）、**夸克中转残留清理（`cross_copy_staging_retention_days`，0 = 关，默认 7 天；清理动作由 `cross_copy_staging_cleanup` 后台定时器执行，设置页只负责保存天数）**、**敏感项按需查看/复制**（`GET /settings/secret/{key}`，受登录鉴权）：`/get_settings` 仍不下发敏感明文，`read_sensitive_setting` 只放行 `_get_sensitive_keys()` 白名单及结构化 `media_library_password`（带 `library_id`）；`password` / `pansou_token` 已哈希或内部派生不可回显（403）；设置页密钥输入框统一 `type=password` + 显示/复制按钮，管理密码只可重设，页面顶部 `#settings-unsaved-hint` 提示未保存修改、**跨盘复制并发可调**（`cross_copy_max_concurrent` 默认 3、`cross_copy_download_parallel` 默认 4，范围 1–8，保存即调用 `apply_cross_copy_runtime_config` 生效并补派发排队任务；老配置缺键时回退环境变量）。
+- **会做**：网盘认证（115 扫码或手动 Cookie、阿里云盘网页版扫码登录 / 手动 refresh_token（官方 OAuth 接口保留备用）、其余 Cookie / 凭证）、Cookie 体检与凭证复制、115 每日签到开关与手动签到、企业微信通知（四个场景开关：订阅更新成功、文件夹监控生成成功、跨盘复制按任务来源分订阅补源/手动复制；渠道配置共用，场景开关互不影响）、TG 代理与 PanSou / AI 连通测试、后台安全（登录密码、全局 `webhook_secret`）、本地暂存目录管理（单个容器内目录 `cross_copy_temp_dir`，空 = 默认 `/app/config/cross_copy_tmp`；保存前探测存在/可写/剩余空间；旧版「位置列表」配置读取时一次性迁移）、**夸克中转残留清理（`cross_copy_staging_retention_days`，0 = 关，默认 7 天；清理动作由 `cross_copy_staging_cleanup` 后台定时器执行，设置页只负责保存天数）**、**敏感项按需查看/复制**（`GET /settings/secret/{key}`，受登录鉴权）：`/get_settings` 仍不下发敏感明文，`read_sensitive_setting` 只放行 `_get_sensitive_keys()` 白名单及结构化 `media_library_password`（带 `library_id`）；`password` / `pansou_token` 已哈希或内部派生不可回显（403）；设置页密钥输入框统一 `type=password` + 显示/复制按钮，管理密码只可重设，页面顶部 `#settings-unsaved-hint` 提示未保存修改、**跨盘复制并发可调**（`cross_copy_max_concurrent` 默认 3、`cross_copy_download_parallel` 默认 4，范围 1–8，保存即调用 `apply_cross_copy_runtime_config` 生效并补派发排队任务；老配置缺键时回退环境变量）。
 - **不会做**：不改任务、不动网盘文件、不生成 STRM；换暂存目录只改配置，不碰磁盘上的实际文件。
 - **路径输入走选择器**：Seerr 电影 / 电视剧点播保存目录、磁力中转目录（`magnet_staging_root`）、各网盘「常用目录」都有「选择目录」按钮，复用文件夹监控的目录选择弹窗（`openMonitorFolderModal` 回调模式），回传不带挂载前缀的相对路径；手填入口保留，但不再要求用户自己记路径。
 - **相关代码**：`app/routes/settings.py`、`app/services/sign115.py`、`app/services/notify.py`、`app/services/local_storage.py`；页面 `templates/partials/pages/settings.html`
@@ -140,7 +140,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `app/routes/pages.py` | 登录 / 登出、会话鉴权、主页面渲染、油猴脚本下载 |
-| `app/routes/settings.py` | 配置读写、敏感项按需查看（`GET /settings/secret/{key}`，白名单 + 密码不可回显）、跨盘并发保存即生效（`apply_cross_copy_runtime_config`）、Cookie 体检、TG 代理 / PanSou / 通知 / AI 连通测试、115 扫码登录、阿里 OAuth、签到、provider 列表与凭证复制 |
+| `app/routes/settings.py` | 配置读写、敏感项按需查看（`GET /settings/secret/{key}`，白名单 + 密码不可回显）、跨盘并发保存即生效（`apply_cross_copy_runtime_config`）、Cookie 体检、TG 代理 / PanSou / 通知 / AI 连通测试、115 扫码登录、阿里云盘网页版扫码登录（`/settings/providers/aliyun/qrcode/*`，保存网页会话 refresh_token）、阿里官方 OAuth 备用接口、签到、provider 列表与凭证复制 |
 | `app/routes/resource.py` | 资源中心全部接口：频道同步与分类、文本预览导入、ED2K 解析、导入任务增删查（含跨盘保存目标校验 `target_provider`）、网盘浏览 |
 | `app/routes/recommendation.py` | 资源推荐状态与想看清单 |
 | `app/routes/scraper.py` | 网盘文件浏览 / 改名 / 移动 / 复制 / 删除 / 创建分享、分享前的影视信息嗅探、批量识别与命名计划、刮削任务创建与回滚、接收夹快捷导入触发 |
@@ -204,8 +204,9 @@
 | `app/providers/quark.py` | 夸克网盘实现（目录、分享解析/转存、写操作、创建分享：`share` 建 + `share/mypage/detail` 回查链接、下载直链、上传/秒传：md5+sha1 双哈希 + OSS 分片） |
 | `app/providers/tianyi.py` | 天翼云盘实现 |
 | `app/providers/pan123.py` | 123 云盘实现 |
-| `app/providers/aliyun.py` | 阿里云盘实现（**双模式**：扫码授权 access_token 走 openapi.alipan.com `/adrive/v1.0/openFile/*`，网页会话 refresh_token 走 api.alipan.com；目录、分享解析/转存（仅网页模式）、写操作、上传/秒传：pre_hash + content_hash + proof_code + 10MB 分片） |
-| `app/providers/aliyun_oauth.py` | 阿里云盘官方 OAuth（PKCE 扫码，无 AppSecret；scope 含 file:all:read/write） |
+| `app/providers/aliyun.py` | 阿里云盘实现（**双模式**：开放平台 access_token 走 openapi.alipan.com `/adrive/v1.0/openFile/*`，网页会话 refresh_token 走 api.alipan.com；目录、分享解析/转存（仅网页模式）、写操作、上传/秒传：pre_hash + content_hash + proof_code + 10MB 分片；凭证变化后 `reset_auth_cache()` 清缓存） |
+| `app/providers/aliyun_oauth.py` | 阿里云盘官方 OAuth 备用能力（PKCE 扫码，无 AppSecret；scope 含 file:all:read/write）+ `is_aliyun_access_token` 凭证形态判断（JWT=access_token，其余=网页 refresh_token） |
+| `app/providers/aliyun_qr.py` | 阿里云盘**网页版扫码登录**（passport newlogin 内部接口 `generate.do` / `query.do`，解码 `bizExt` 取 refresh_token，支持分享转存；`passport.alipan.com` 失败回退 `passport.aliyundrive.com`；非官方接口，失败可回退手动粘贴）。二维码由 `app/qr_svg.py` 纯 Python 生成内联 SVG |
 | `app/providers/pansou.py` | PanSou 盘搜聚合 |
 | `app/providers/tmdb.py` | TMDB API 客户端 |
 | `app/providers/discovery_base.py` | 发现型 provider 抽象基类（自定义渠道继承即可） |
