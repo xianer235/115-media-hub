@@ -25,6 +25,7 @@ class FakeQuarkProvider:
 
     name = "quark"
     label = "夸克网盘"
+    link_type = "quark"
     supports_upload = True
     supports_delete = True
 
@@ -122,6 +123,15 @@ class FakeQuarkProvider:
         return {"ids": sorted(targets)}
 
 
+class FakeAliyunProvider(FakeQuarkProvider):
+    """阿里云盘 provider 的最小假实现：分享转存接口与夸克同形（同步完成）。"""
+
+    name = "aliyun"
+    label = "阿里云盘"
+    link_type = "aliyun"
+    config_keys = ["aliyun_refresh_token"]
+
+
 class FakeTargetProvider:
     name = "115"
     label = "115网盘"
@@ -149,12 +159,15 @@ class SubscriptionCrossCopyTestBase(unittest.TestCase):
         self._reset_scheduler_state()
 
         self.quark = FakeQuarkProvider()
+        self.aliyun = FakeAliyunProvider()
         self.target = FakeTargetProvider()
-        self.cfg = {"cookie_quark": "cookie-quark"}
+        self.cfg = {"cookie_quark": "cookie-quark", "aliyun_refresh_token": "cookie-aliyun"}
 
         def fake_get_provider(name):
             if name == "quark":
                 return self.quark
+            if name == "aliyun":
+                return self.aliyun
             if name == "115":
                 return self.target
             return None
@@ -382,6 +395,73 @@ class TestRegistration(SubscriptionCrossCopyTestBase):
         candidates = [self._candidate(), self._candidate()]
         result = self._register(candidates=candidates)
         self.assertEqual(len(result["registered"]), 1)
+
+
+class TestAliyunRegistration(SubscriptionCrossCopyTestBase):
+    ALIYUN_URL = "https://www.alipan.com/s/abc123"
+
+    def _aliyun_candidate(self, link_type="aliyun", url=None):
+        return self._candidate(url=url or self.ALIYUN_URL, link_type=link_type)
+
+    def _aliyun_task(self, **overrides):
+        overrides.setdefault("cross_copy_sources", ["aliyun"])
+        return self._task(**overrides)
+
+    def test_aliyun_register_success(self):
+        result = sc.register_cross_copy_from_candidates(
+            task=self._aliyun_task(),
+            cfg=self.cfg,
+            candidates=[self._aliyun_candidate()],
+            source_provider="aliyun",
+        )
+        self.assertEqual(len(result["registered"]), 1, result)
+        job = ccj.get_cross_copy_job(result["registered"][0])
+        self.assertEqual(job["source_provider"], "aliyun")
+        self.assertEqual(job["target_provider"], "115")
+        self.assertEqual(job["origin"], "subscription")
+        self.assertEqual(job["source_share_url"], self.ALIYUN_URL)
+        self.assertEqual(job["source_file_id"], "fid-share-fid-1")
+        self.assertEqual(
+            [c[0] for c in self.aliyun.calls],
+            ["resolve_share", "list_share", "ensure_folder", "list_entries", "prepare", "submit", "list_entries"],
+        )
+        # 只用阿里自己的凭据与目录，不该动夸克
+        self.assertEqual(self.quark.calls, [])
+        self.assertTrue(any("跨盘补源已入队：阿里云盘" in msg for msg, _ in result["logs"]), result["logs"])
+
+    def test_aliyun_cookie_missing(self):
+        result = sc.register_cross_copy_from_candidates(
+            task=self._aliyun_task(),
+            cfg={"cookie_quark": "cookie-quark"},
+            candidates=[self._aliyun_candidate()],
+            source_provider="aliyun",
+        )
+        self.assertEqual(result["registered"], [])
+        self.assertIn("阿里云盘 Cookie 未配置", result["skipped"])
+
+    def test_aliyun_task_itself_needs_no_source(self):
+        result = sc.register_cross_copy_from_candidates(
+            task=self._aliyun_task(provider="aliyun"),
+            cfg=self.cfg,
+            candidates=[self._aliyun_candidate()],
+            source_provider="aliyun",
+        )
+        self.assertEqual(result["registered"], [])
+        self.assertIn("任务网盘即阿里云盘，无需补源", result["skipped"])
+
+    def test_source_filter_matches_link_type(self):
+        result = sc.register_cross_copy_from_candidates(
+            task=self._aliyun_task(),
+            cfg=self.cfg,
+            candidates=[self._candidate()],  # quark 链接，不是阿里分享
+            source_provider="aliyun",
+        )
+        self.assertEqual(result["registered"], [])
+        self.assertIn("候选中没有阿里云盘分享", result["skipped"])
+
+        result = self._register(candidates=[self._aliyun_candidate()])
+        self.assertEqual(result["registered"], [])
+        self.assertIn("候选中没有夸克分享", result["skipped"])
 
 
 class TestMultiEntryShare(SubscriptionCrossCopyTestBase):
@@ -668,10 +748,18 @@ class TestConfigNormalization(unittest.TestCase):
     def test_sources_normalization(self):
         self.assertEqual(core.normalize_subscription_cross_copy_sources(["quark"]), ["quark"])
         self.assertEqual(core.normalize_subscription_cross_copy_sources(["quark", "quark"]), ["quark"])
-        self.assertEqual(core.normalize_subscription_cross_copy_sources(["aliyun"]), [])
+        self.assertEqual(core.normalize_subscription_cross_copy_sources(["aliyun"]), ["aliyun"])
+        self.assertEqual(
+            core.normalize_subscription_cross_copy_sources(["aliyun"], task_provider="quark"),
+            ["aliyun"],
+        )
         self.assertEqual(
             core.normalize_subscription_cross_copy_sources(["quark"], task_provider="quark"),
             [],
+        )
+        self.assertEqual(
+            core.normalize_subscription_cross_copy_sources(["quark", "aliyun"], task_provider="aliyun"),
+            ["quark"],
         )
 
     def test_task_normalization_keeps_fields(self):
@@ -800,30 +888,28 @@ class TestTargetSavepath(unittest.TestCase):
 
 
 class TestSourceGating(unittest.TestCase):
-    """补源只接通了夸克作源，其余源必须显式识别为「跳过」而不是静默忽略。"""
+    """补源接通夸克与阿里云盘作源；其它源必须显式识别为「跳过」而不是静默忽略。"""
 
-    def test_quark_is_usable(self):
+    def test_quark_and_aliyun_are_usable(self):
         self.assertEqual(sc.split_cross_copy_sources(["quark"]), (["quark"], []))
+        self.assertEqual(sc.split_cross_copy_sources(["aliyun"]), (["aliyun"], []))
 
     def test_other_providers_are_skipped(self):
-        usable, skipped = sc.split_cross_copy_sources(["aliyun"])
-        self.assertEqual(usable, [])
-        self.assertEqual(skipped, ["aliyun"])
-
         usable, skipped = sc.split_cross_copy_sources(["115"])
         self.assertEqual(usable, [])
         self.assertEqual(skipped, ["115"])
 
     def test_mixed_sources_split(self):
+        # 顺序保留（前一个源补到就停，勾选顺序即优先级）
         self.assertEqual(
             sc.split_cross_copy_sources(["aliyun", "quark", "115"]),
-            (["quark"], ["aliyun", "115"]),
+            (["aliyun", "quark"], ["115"]),
         )
 
     def test_duplicates_and_blanks_removed(self):
         self.assertEqual(
             sc.split_cross_copy_sources(["quark", "quark", " ", "aliyun", "aliyun"]),
-            (["quark"], ["aliyun"]),
+            (["quark", "aliyun"], []),
         )
 
     def test_empty_inputs(self):

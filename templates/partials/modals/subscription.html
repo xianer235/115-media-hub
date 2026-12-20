@@ -200,13 +200,13 @@
                         </summary>
                         <div class="subscription-fold-body space-y-3">
                             <div id="subscription-cross-copy-block" class="space-y-3">
-                                <div class="text-[11px] text-slate-500 leading-5">本盘搜不到新资源时，才从夸克搜并复制到本盘（要先下载再上传，比转存慢）。补源文件与订阅导入落在同一目录，复制完照常刷新监控与刮削。</div>
+                                <div class="text-[11px] text-slate-500 leading-5">本盘搜不到新资源时，才从夸克网盘或阿里云盘搜索并复制到本盘（要先下载再上传，比转存慢）。补源文件与订阅导入落在同一目录，复制完照常刷新监控与刮削。</div>
                                 <label class="flex items-center gap-3 cursor-pointer text-sm">
                                     <input type="checkbox" id="subscription-cross-copy-enabled" class="ui-checkbox" onchange="syncSubscriptionCrossCopyUI()">
-                                    <span>启用跨盘补源（本盘没有新资源时，从夸克网盘复制）</span>
+                                    <span>启用跨盘补源（本盘没有新资源时，从所选网盘复制）</span>
                                 </label>
                                 <div>
-                                    <div class="text-xs text-slate-500">源网盘（当前仅支持夸克）</div>
+                                    <div class="text-xs text-slate-500">源网盘（支持夸克、阿里云盘）</div>
                                     <div id="subscription-cross-copy-sources" class="flex flex-wrap gap-2 mt-2"></div>
                                     <div id="subscription-cross-copy-hint" class="text-[11px] text-slate-500 leading-5 mt-2"></div>
                                 </div>

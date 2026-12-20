@@ -99,6 +99,70 @@ class CrossCopyDispatchReturnTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue(result)
 
+    async def test_aliyun_source_searches_and_registers_with_source_provider(self):
+        find = AsyncMock(return_value={"candidates": [{"item": _magnet_item(link_type="aliyun")}]})
+        register = MagicMock(return_value={"registered": [21], "skipped": [], "logs": []})
+        with patch.object(runner, "write_subscription_log", new=AsyncMock()), patch.object(
+            runner, "find_subscription_cross_copy_candidates", new=find
+        ), patch.object(
+            runner, "register_cross_copy_from_candidates", new=register
+        ), patch.object(runner, "cleanup_staging_empty_folders", return_value=0):
+            result = await runner._subscription_cross_copy_dispatch(
+                _base_task(cross_copy_sources=["aliyun"]), {}, [], 3, "auto", 12
+            )
+        self.assertTrue(result)
+        self.assertEqual(find.await_args.kwargs["source_provider"], "aliyun")
+        self.assertEqual(register.call_args.kwargs["source_provider"], "aliyun")
+
+    async def test_source_priority_stops_after_first_source_registered(self):
+        searched = []
+
+        async def fake_find(task, source_provider="", **kwargs):
+            searched.append(source_provider)
+            return {"candidates": [{"item": _magnet_item()}]}
+
+        register = MagicMock(return_value={"registered": [11], "skipped": [], "logs": []})
+        with patch.object(runner, "write_subscription_log", new=AsyncMock()), patch.object(
+            runner, "find_subscription_cross_copy_candidates", new=fake_find
+        ), patch.object(
+            runner, "register_cross_copy_from_candidates", new=register
+        ), patch.object(runner, "cleanup_staging_empty_folders", return_value=0):
+            result = await runner._subscription_cross_copy_dispatch(
+                _base_task(cross_copy_sources=["quark", "aliyun"]), {}, [], 3, "auto", 12
+            )
+        self.assertTrue(result)
+        self.assertEqual(searched, ["quark"])
+        self.assertEqual(register.call_count, 1)
+
+    async def test_source_falls_back_to_next_when_registration_empty(self):
+        searched = []
+
+        async def fake_find(task, source_provider="", **kwargs):
+            searched.append(source_provider)
+            return {"candidates": [{"item": _magnet_item()}]}
+
+        register = MagicMock(
+            side_effect=lambda **kwargs: {
+                "registered": [31] if kwargs.get("source_provider") == "aliyun" else [],
+                "skipped": [],
+                "logs": [],
+            }
+        )
+        with patch.object(runner, "write_subscription_log", new=AsyncMock()), patch.object(
+            runner, "find_subscription_cross_copy_candidates", new=fake_find
+        ), patch.object(
+            runner, "register_cross_copy_from_candidates", new=register
+        ), patch.object(runner, "cleanup_staging_empty_folders", return_value=0):
+            result = await runner._subscription_cross_copy_dispatch(
+                _base_task(cross_copy_sources=["quark", "aliyun"]), {}, [], 3, "auto", 12
+            )
+        self.assertTrue(result)
+        self.assertEqual(searched, ["quark", "aliyun"])
+        self.assertEqual(
+            [call.kwargs["source_provider"] for call in register.call_args_list],
+            ["quark", "aliyun"],
+        )
+
 
 class MagnetOfflineGateTest(unittest.IsolatedAsyncioTestCase):
     def _kwargs(self, **overrides):

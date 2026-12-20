@@ -22,7 +22,9 @@ from .resource import (
 )
 from .subscription_cross_copy import (
     cleanup_staging_empty_folders,
+    cross_copy_source_short_label,
     register_cross_copy_from_candidates,
+    resolve_cross_copy_source_cookie,
     split_cross_copy_sources,
 )
 from .subscription_cross_copy_organize import (
@@ -433,7 +435,9 @@ async def _subscription_cross_copy_dispatch(
 ) -> bool:
     """跨盘补源：判定本盘缺不缺 → 搜源网盘候选 → 注册复制任务。
 
-    只有一个源接通（夸克），名单来自 ``core.SUBSCRIPTION_CROSS_COPY_SOURCE_PROVIDERS``。
+    可作源的网盘来自 ``core.SUBSCRIPTION_CROSS_COPY_SOURCE_PROVIDERS``
+    （夸克、阿里云盘），按任务里勾选的顺序逐个尝试：前一个源成功注册了补源
+    任务就停（避免同一批缺集从多个源各下一遍）；搜不到或注册不出任务才试下一个。
     ``off`` 或没有已接通的源时一次搜索都不发；未接通的源写 warn 说明已跳过，
     否则界面勾着却毫无动静，用户无从判断。
 
@@ -450,18 +454,18 @@ async def _subscription_cross_copy_dispatch(
     cross_copy_mode = str(task.get("cross_copy_mode", "off") or "off")
     if cross_copy_mode == "off":
         return False
-    # 引擎支持 115/夸克/阿里互传，但补源只接通了夸克作源；
+    # 引擎支持 115/夸克/阿里互传，补源接通的是夸克 / 阿里云盘作源；
     # 其余源必须显式告知「已跳过」，否则界面勾着却一次搜索都不发，用户无从判断。
     usable_sources, skipped_sources = split_cross_copy_sources(task.get("cross_copy_sources", []))
     if skipped_sources:
         skipped_labels = "、".join(provider_display_name(name, name) for name in skipped_sources)
         await write_subscription_log(
-            f"跨盘补源：{skipped_labels} 暂未接通补源，本次已跳过（当前只支持从夸克网盘补源）",
+            f"跨盘补源：{skipped_labels} 暂未接通补源，本次已跳过（当前支持从夸克网盘、阿里云盘补源）",
             "warn",
         )
     if not usable_sources:
         await write_subscription_log(
-            "跨盘补源：没有已接通的源网盘，本次未执行（当前只支持从夸克网盘补源）",
+            "跨盘补源：没有已接通的源网盘，本次未执行（当前支持从夸克网盘、阿里云盘补源）",
             "warn",
         )
         return False
@@ -482,58 +486,92 @@ async def _subscription_cross_copy_dispatch(
         if scanned_max > int(last_episode or 0):
             last_episode = scanned_max
 
-    cross_search = await find_subscription_cross_copy_candidates(
-        task,
-        source_provider="quark",
-        last_episode=last_episode,
-        trigger=trigger,
-        total_episodes=total_episodes,
-    )
-    cross_copy_candidates = (
-        cross_search.get("candidates", []) if isinstance(cross_search.get("candidates"), list) else []
-    )
-    if not cross_copy_candidates:
+    task_name = str(task.get("name", "") or task.get("title", "") or "")
+    registered: List[int] = []
+    for source_name in usable_sources:
+        source_label = cross_copy_source_short_label(source_name) or provider_display_name(
+            source_name, source_name
+        )
+        try:
+            cross_search = await find_subscription_cross_copy_candidates(
+                task,
+                source_provider=source_name,
+                last_episode=last_episode,
+                trigger=trigger,
+                total_episodes=total_episodes,
+            )
+        except Exception as exc:  # 单个源搜索异常不拖垮其它源
+            await write_subscription_log(
+                f"跨盘补源：搜索{source_label}候选失败（不影响本次订阅）：{exc}",
+                "warn",
+            )
+            continue
+        cross_copy_candidates = (
+            cross_search.get("candidates", []) if isinstance(cross_search.get("candidates"), list) else []
+        )
+        if not cross_copy_candidates:
+            await write_subscription_log(
+                f"跨盘补源：本盘缺最新资源，但{source_label}也未找到可补候选",
+                "info",
+            )
+            continue
+
         await write_subscription_log(
-            "跨盘补源：本盘缺最新资源，但夸克也未找到可补候选",
+            f"跨盘补源：本盘缺最新资源，从{source_label}找到 {len(cross_copy_candidates)} 条候选，尝试注册补源",
             "info",
         )
-        return False
+        source_registered: List[int] = []
+        try:
+            cross_copy_stats = await asyncio.to_thread(
+                register_cross_copy_from_candidates,
+                task=task,
+                cfg=cfg,
+                candidates=cross_copy_candidates,
+                last_episode=last_episode,
+                existing_episodes=existing_episodes,
+                source_provider=source_name,
+            )
+            source_registered = list(cross_copy_stats.get("registered", []) or [])
+            for log_message, log_level in (cross_copy_stats.get("logs", []) or []):
+                await write_subscription_log(log_message, log_level)
+        except Exception as exc:
+            await write_subscription_log(
+                f"跨盘补源注册失败（{source_label}，不影响本次订阅）：{exc}",
+                "warn",
+            )
 
-    await write_subscription_log(
-        f"跨盘补源：本盘缺最新资源，从夸克找到 {len(cross_copy_candidates)} 条候选，尝试注册补源",
-        "info",
-    )
-    registered: List[int] = []
-    try:
-        cross_copy_stats = await asyncio.to_thread(
-            register_cross_copy_from_candidates,
-            task=task,
-            cfg=cfg,
-            candidates=cross_copy_candidates,
-            last_episode=last_episode,
-            existing_episodes=existing_episodes,
-        )
-        registered = list(cross_copy_stats.get("registered", []) or [])
-        for log_message, log_level in (cross_copy_stats.get("logs", []) or []):
-            await write_subscription_log(log_message, log_level)
-    except Exception as exc:
-        await write_subscription_log(f"跨盘补源注册失败（不影响本次订阅）：{exc}", "warn")
+        if source_registered:
+            registered.extend(source_registered)
+            # 按勾选顺序优先用靠前的源；已补到就不再让后面的源重复补同一批集
+            break
 
     # 收尾清一次中转空壳：逐文件复制成功后源文件会被删掉，分享带进来的文件夹
-    # 留在夸克中转目录里只是空目录。只删确实为空的，非空一律不动。
-    try:
-        cleaned = await asyncio.to_thread(
-            cleanup_staging_empty_folders,
-            _get_provider_or_none("quark"),
-            str(cfg.get("cookie_quark", "") or ""),
-            str(task.get("name", "") or task.get("title", "") or ""),
+    # 留在源网盘中转目录里只是空目录。只删确实为空的，非空一律不动。
+    for source_name in usable_sources:
+        source_provider_obj = _get_provider_or_none(source_name)
+        if source_provider_obj is None:
+            continue
+        source_cookie = resolve_cross_copy_source_cookie(source_provider_obj, cfg)
+        if not source_cookie:
+            continue
+        source_label = cross_copy_source_short_label(source_name) or provider_display_name(
+            source_name, source_name
         )
-        if int(cleaned or 0) > 0:
-            await write_subscription_log(
-                f"跨盘补源：已清理夸克中转目录里 {int(cleaned)} 个空文件夹", "info"
+        try:
+            cleaned = await asyncio.to_thread(
+                cleanup_staging_empty_folders,
+                source_provider_obj,
+                source_cookie,
+                task_name,
             )
-    except Exception as exc:
-        await write_subscription_log(f"跨盘补源中转目录清理失败（不影响补源）：{exc}", "info")
+            if int(cleaned or 0) > 0:
+                await write_subscription_log(
+                    f"跨盘补源：已清理{source_label}中转目录里 {int(cleaned)} 个空文件夹", "info"
+                )
+        except Exception as exc:
+            await write_subscription_log(
+                f"跨盘补源中转目录清理失败（{source_label}，不影响补源）：{exc}", "info"
+            )
 
     return bool(registered)
 

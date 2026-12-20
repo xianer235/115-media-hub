@@ -1013,9 +1013,11 @@ async def _run_resource_cross_copy_save(
     target_label: str,
     ensure_not_cancelled: Any = None,
 ) -> None:
-    """夸克分享跨盘保存：先转存到夸克中转目录，再创建跨盘复制任务搬到目标网盘。
+    """分享跨盘保存：先转存到源网盘中转目录，再创建跨盘复制任务搬到目标网盘。
 
-    中转目录按资源任务单独建（``跨盘中转/资源转存-<job_id>``），不与订阅补源共用，
+    目前支持夸克、阿里云盘作为源盘（两者都走网页会话的分享转存接口；
+    115 分享直接转存即可，不需要中转）。中转目录按资源任务单独建
+    （``跨盘中转/资源转存-<job_id>``），不与订阅补源共用，
     这样用户勾了哪些条目就只转存哪些，复制完由跨盘任务删掉对应中转副本。
     资源任务本身先落 ``submitted``，等全部跨盘复制任务结束后由 ``cross_copy_jobs``
     统一回写完成 / 失败。
@@ -1024,7 +1026,7 @@ async def _run_resource_cross_copy_save(
     from . import subscription_cross_copy as subscription_cross_copy_service
 
     source_label = str(getattr(share_provider, "label", "") or share_provider.name).strip()
-    if str(getattr(share_provider, "name", "") or "").strip().lower() != "quark":
+    if str(getattr(share_provider, "name", "") or "").strip().lower() not in ("quark", "aliyun"):
         raise RuntimeError(f"{source_label} 分享暂不支持跨盘保存")
     savepath = str(job.get("savepath", "") or "").strip()
     selected_entries = [
@@ -1202,7 +1204,7 @@ async def run_resource_job(job_id: int) -> None:
                 (initial_extra if isinstance(initial_extra, dict) else {}).get("cross_copy_target_provider", "") or ""
             ).strip().lower()
             if cross_copy_target_name and cross_copy_target_name != share_provider.name:
-                if share_provider.name != "quark":
+                if share_provider.name not in ("quark", "aliyun"):
                     raise RuntimeError(f"{provider_label} 分享暂不支持跨盘保存")
                 cross_copy_target = get_provider_or_none(cross_copy_target_name)
                 if cross_copy_target is None:

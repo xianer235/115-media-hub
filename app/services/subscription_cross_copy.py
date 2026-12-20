@@ -67,10 +67,47 @@ def staging_fallback_max_bytes() -> int:
 
 
 # 「真正接通」的源网盘判定直接复用 core 里的白名单（也是任务字段归一化的白名单），
-# 不另建一份常量：跨盘复制引擎本身支持 115/夸克/阿里互传，但补源只把
-# 「夸克 → 目标盘」接进了主链路，其余源即使勾上也不会执行。
+# 不另建一份常量：跨盘复制引擎本身支持 115/夸克/阿里互传，补源已接通
+# 「夸克 / 阿里云盘 → 目标盘」两条源链路，115 分享不在此列。
 # 前端 static/js/modules/subscription/ui.js 的 SUBSCRIPTION_CROSS_COPY_SUPPORTED_SOURCES
 # 必须与这份名单保持一致，否则又会出现「界面能勾、后端静默跳过」的错位。
+
+# 补源日志用的源网盘短名（与夸克/阿里云盘的习惯叫法一致，避免把「阿里云盘网盘」写进日志）
+_CROSS_COPY_SOURCE_SHORT_LABELS = {
+    "quark": "夸克",
+    "aliyun": "阿里云盘",
+}
+
+
+def cross_copy_source_short_label(name: Any) -> str:
+    """源网盘在补源日志/提示里的短名；未知网盘退回 display name。"""
+    normalized = str(name or "").strip().lower()
+    return _CROSS_COPY_SOURCE_SHORT_LABELS.get(normalized, str(name or "").strip())
+
+
+def resolve_cross_copy_source_cookie(provider: Any, cfg: Dict[str, Any]) -> str:
+    """取源网盘的认证凭据（夸克 cookie / 阿里 refresh_token）。
+
+    优先走 provider.get_cookie（各网盘的 config_keys 定义明确），
+    测试桩没有实现时退回 cookie_<provider>。
+    """
+    config = cfg if isinstance(cfg, dict) else {}
+    getter = getattr(provider, "get_cookie", None)
+    if callable(getter):
+        try:
+            value = str(getter(config) or "").strip()
+        except Exception:  # noqa: BLE001 - 凭据读取失败按未配置处理
+            value = ""
+        if value:
+            return value
+    name = str(getattr(provider, "name", "") or "").strip()
+    if not name:
+        return ""
+    for key in (getattr(provider, "config_keys", None) or [f"cookie_{name}"]):
+        value = str(config.get(key, "") or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def split_cross_copy_sources(sources: Any) -> Tuple[List[str], List[str]]:
@@ -376,17 +413,24 @@ def _extract_receive_code(candidate: Dict[str, Any]) -> str:
     return str(item.get("receive_code", "") or extra.get("receive_code", "") or "").strip()
 
 
-def _pick_share_candidates(candidates: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
-    """从订阅候选中挑出夸克分享候选（按评分降序，去重分享链接）。"""
+def _pick_share_candidates(
+    candidates: List[Dict[str, Any]], limit: int, link_type: str = "quark"
+) -> List[Dict[str, Any]]:
+    """从订阅候选中挑出指定源网盘的分享候选（按评分降序，去重分享链接）。
+
+    候选里可能混着其它网盘的链接（例如夸克搜索顺带返回的阿里链接），
+    按调用方指定的 ``link_type`` 过滤，避免把别的网盘链接交给转存接口。
+    """
+    expected_link_type = str(link_type or "").strip().lower()
     picked: List[Dict[str, Any]] = []
     seen_urls: set = set()
     for candidate in candidates or []:
         if not isinstance(candidate, dict):
             continue
         item = candidate.get("item", {}) if isinstance(candidate.get("item"), dict) else {}
-        link_type = str(item.get("link_type", "") or "").strip().lower()
+        item_link_type = str(item.get("link_type", "") or "").strip().lower()
         share_url = _extract_share_url(candidate)
-        if link_type and link_type != "quark":
+        if item_link_type and expected_link_type and item_link_type != expected_link_type:
             continue
         if not share_url or share_url.lower() in seen_urls:
             continue
@@ -447,7 +491,7 @@ def _staging_keys(entries: List[Dict[str, Any]]) -> set:
 
 
 def _stage_share_to_quark(
-    quark_provider,
+    provider,
     cookie: str,
     share_url: str,
     receive_code: str,
@@ -459,7 +503,12 @@ def _stage_share_to_quark(
     share_payload: Optional[Dict[str, Any]] = None,
     selected_entries: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """把夸克分享转存到中转目录，返回本次真正新进来的条目。
+    """把分享转存到中转目录，返回本次真正新进来的条目。
+
+    provider 只需实现统一分享接口（resolve_share_payload / list_share_entries /
+    ensure_folder_id_by_path / prepare_share_receive / submit_share_receive /
+    list_entries；异步转存可另实现 wait_share_save）。夸克与阿里云盘都走这一条；
+    函数名保留历史叫法 `_stage_share_to_quark`，避免已有调用和测试补丁失效。
 
     返回结构::
 
@@ -489,8 +538,12 @@ def _stage_share_to_quark(
     首轮补源（本盘一集都没有）同样按集转存，不会整包搬一份重复的进中转。
     ``share_payload`` 同理，评估阶段解析过就直接复用。
     """
-    share_payload = share_payload or quark_provider.resolve_share_payload(
+    share_payload = share_payload or provider.resolve_share_payload(
         cookie, share_url, "", receive_code
+    )
+    source_label = (
+        cross_copy_source_short_label(getattr(provider, "name", ""))
+        or str(getattr(provider, "label", "") or "源网盘")
     )
     folder_id = ""
     skipped: List[str] = []
@@ -520,7 +573,7 @@ def _stage_share_to_quark(
         if not share_entries:
             raise RuntimeError("没有选择要转存的文件")
     else:
-        listed = quark_provider.list_share_entries(cookie, share_payload, cid="0")
+        listed = provider.list_share_entries(cookie, share_payload, cid="0")
         # 真实 provider 返回 {"entries": [...], "summary": ...}（见 base.list_share_entries
         # 的 Dict 契约），不是裸列表；2026-10-20 真机发现这里按列表迭代导致分享永远
         # 被判定为空，订阅补源转存整链不可用。
@@ -593,7 +646,7 @@ def _stage_share_to_quark(
         and str(task.get("media_type", "") or "").strip().lower() == "tv"
         and (int(last_episode or 0) > 0 or existing_episodes)
     ):
-        scanned, scan_notes = _scan_share_media_files(quark_provider, cookie, share_payload)
+        scanned, scan_notes = _scan_share_media_files(provider, cookie, share_payload)
         skipped.extend(scan_notes)
         if scanned:
             missing, why = _select_missing_episode_files(
@@ -643,17 +696,17 @@ def _stage_share_to_quark(
                     + [
                         f"分享目录读不出文件，退回整包需转存 {total_bytes / (1024 ** 3):.1f}GB，"
                         f"超过整包上限 {limit_bytes / (1024 ** 3):.0f}GB，本轮不转存"
-                        "（避免占满夸克空间），下一轮再试"
+                        f"（避免占满{source_label}空间），下一轮再试"
                     ],
                     "already_staged": False,
                     "episode_filtered": False,
                 }
             skipped.append("分享目录里没扫到文件，本轮按整包转存")
 
-    folder_id = str(quark_provider.ensure_folder_id_by_path(cookie, staging_rel_path) or "0")
+    folder_id = str(provider.ensure_folder_id_by_path(cookie, staging_rel_path) or "0")
 
     existing_entries = [
-        entry for entry in (quark_provider.list_entries(cookie, folder_id) or []) if isinstance(entry, dict)
+        entry for entry in (provider.list_entries(cookie, folder_id) or []) if isinstance(entry, dict)
     ]
     existing_keys = _staging_keys(existing_entries)
     pending: List[Dict[str, Any]] = []
@@ -712,7 +765,7 @@ def _stage_share_to_quark(
         }
         for item in pending
     ]
-    receive_payload = quark_provider.prepare_share_receive(
+    receive_payload = provider.prepare_share_receive(
         cookie,
         {
             **share_payload,
@@ -721,13 +774,13 @@ def _stage_share_to_quark(
         },
         cid=folder_id,
     )
-    save_result = quark_provider.submit_share_receive(cookie, receive_payload, selected_entries)
+    save_result = provider.submit_share_receive(cookie, receive_payload, selected_entries)
 
     # 夸克的 save 只是「提交任务」，文件要过一会儿才进目录。2026-10-22 真机实测：
     # 立刻列目录必然拿到旧列表，整条补源挂在「转存后没在中转目录找到新条目」上。
     # 所以先等 task 落地，再列目录；任务状态没确认也不直接判失败，继续给一个可见窗口。
     wait_timeout = _share_save_task_timeout()
-    wait_fn = getattr(quark_provider, "wait_share_save", None)
+    wait_fn = getattr(provider, "wait_share_save", None)
     if callable(wait_fn):
         try:
             wait_result = wait_fn(
@@ -744,7 +797,7 @@ def _stage_share_to_quark(
     if isinstance(wait_result, dict) and not wait_result.get("ok", False):
         reason = str(wait_result.get("reason", "") or "").strip()
         skipped.append(
-            "夸克转存任务未确认完成"
+            f"{source_label}转存任务未确认完成"
             + (f"（{reason}）" if reason else "")
             + "，仍继续等目录出现新条目"
         )
@@ -782,7 +835,7 @@ def _stage_share_to_quark(
         attempts += 1
         staged_entries = [
             entry
-            for entry in (quark_provider.list_entries(cookie, folder_id) or [])
+            for entry in (provider.list_entries(cookie, folder_id) or [])
             if isinstance(entry, dict)
         ]
         new_entries, has_dir_flag = _diff_entries(staged_entries)
@@ -808,6 +861,10 @@ def _stage_share_to_quark(
         "already_staged": False,
         "episode_filtered": episode_filtered,
     }
+
+
+# 语义更准确的新名字；旧名保留以兼容现有调用点与测试补丁
+_stage_share_to_provider = _stage_share_to_quark
 
 
 def _scan_share_media_files(
@@ -1193,12 +1250,17 @@ def register_cross_copy_from_candidates(
     origin: str = "subscription",
     last_episode: int = 0,
     existing_episodes: Optional[Set[int]] = None,
+    source_provider: str = "quark",
 ) -> Dict[str, Any]:
-    """把订阅候选中的夸克分享注册为跨盘复制任务。
+    """把订阅候选中的指定源网盘分享注册为跨盘复制任务。
+
+    源网盘由调用方按 ``cross_copy_sources`` 逐个传入（夸克 / 阿里云盘），
+    各自用自己的凭据把分享转存到该网盘中转目录，再注册跨盘复制任务。
 
     :param task: 归一化后的订阅任务（含 cross_copy_mode / cross_copy_sources / provider）
     :param cfg: 应用配置
     :param candidates: ranked_candidates
+    :param source_provider: 本轮处理的源网盘（默认夸克，兼容旧调用）
     :param last_episode: 本盘已有的最高集数（0 表示本盘还没有任何集数）。
         大于 0 且分享是整季文件夹时，按集数只挑缺的、并把文件铺平到目标目录，
         避免把已有的集数再下载一遍、也避免目标里多出一层分享文件夹名。
@@ -1213,29 +1275,43 @@ def register_cross_copy_from_candidates(
 
     mode = str(task.get("cross_copy_mode", "off") or "off")
     sources = list(task.get("cross_copy_sources", []) or [])
-    if mode == "off" or "quark" not in sources:
+    source_name = str(source_provider or "quark").strip().lower() or "quark"
+    source_label = cross_copy_source_short_label(source_name) or source_name
+    if mode == "off" or source_name not in sources:
         return {"registered": [], "skipped": ["补源未开启"], "logs": logs}
 
     target_provider = str(task.get("provider", "115") or "115").strip()
     # 订阅日志会直接展示给用户，用中文名而不是内部代号（否则会看到 tianyi 这种）
     target_label = _provider_label(target_provider, default=target_provider)
-    if target_provider == "quark":
-        return {"registered": [], "skipped": ["任务网盘即夸克，无需补源"], "logs": logs}
+    if target_provider == source_name:
+        return {
+            "registered": [],
+            "skipped": [f"任务网盘即{source_label}，无需补源"],
+            "logs": logs,
+        }
 
-    quark_provider = _get_provider_or_none("quark")
+    source_provider_obj = _get_provider_or_none(source_name)
     target = _get_provider_or_none(target_provider)
-    if quark_provider is None or target is None:
-        return {"registered": [], "skipped": ["夸克或目标网盘未注册"], "logs": logs}
+    if source_provider_obj is None or target is None:
+        return {
+            "registered": [],
+            "skipped": [f"{source_label}或目标网盘未注册"],
+            "logs": logs,
+        }
     if not getattr(target, "supports_upload", False):
         return {"registered": [], "skipped": [f"{getattr(target, 'label', target_provider)} 暂不支持上传"], "logs": logs}
 
-    cookie_quark = str(cfg.get("cookie_quark", "") or "").strip()
-    if not cookie_quark:
-        return {"registered": [], "skipped": ["夸克 Cookie 未配置"], "logs": logs}
+    source_cookie = resolve_cross_copy_source_cookie(source_provider_obj, cfg)
+    if not source_cookie:
+        return {"registered": [], "skipped": [f"{source_label} Cookie 未配置"], "logs": logs}
 
-    picked = _pick_share_candidates(candidates, MAX_REGISTERED_PER_RUN)
+    picked = _pick_share_candidates(
+        candidates,
+        MAX_REGISTERED_PER_RUN,
+        link_type=str(getattr(source_provider_obj, "link_type", "") or source_name).strip().lower(),
+    )
     if not picked:
-        return {"registered": [], "skipped": ["候选中没有夸克分享"], "logs": logs}
+        return {"registered": [], "skipped": [f"候选中没有{source_label}分享"], "logs": logs}
 
     task_name = str(task.get("name", "") or task.get("title", "") or "").strip()
     staging_rel_path = _staging_relative_path(task_name)
@@ -1267,7 +1343,12 @@ def register_cross_copy_from_candidates(
     if is_tv:
         evaluations = [
             _evaluate_share_candidate(
-                quark_provider, cookie_quark, candidate, task, last_episode, existing_episodes
+                source_provider_obj,
+                source_cookie,
+                candidate,
+                task,
+                last_episode,
+                existing_episodes,
             )
             for candidate in ready_candidates
         ]
@@ -1281,7 +1362,7 @@ def register_cross_copy_from_candidates(
             if fallback is None:
                 # 扫得出来、但每一集本盘都有了。写一条日志明说「没缺集，未转存」，
                 # 否则界面只剩「尚未命中」，看起来像是连候选都没找到。
-                logs.append(("跨盘补源：候选里没有本盘缺的集，本轮未转存（未占用夸克空间）", "info"))
+                logs.append((f"跨盘补源：候选里没有本盘缺的集，本轮未转存（未占用{source_label}空间）", "info"))
                 return {
                     "registered": [],
                     "skipped": skipped + ["分享里没有本盘缺的集，本轮不转存"],
@@ -1322,8 +1403,8 @@ def register_cross_copy_from_candidates(
             stage_existing_episodes = existing_episodes
         try:
             staged = _stage_share_to_quark(
-                quark_provider,
-                cookie_quark,
+                source_provider_obj,
+                source_cookie,
                 share_url,
                 receive_code,
                 staging_rel_path,
@@ -1396,8 +1477,8 @@ def register_cross_copy_from_candidates(
             folder_name = str(folder.get("name", "") or "").strip()
             if tv_episode_filter:
                 expanded = _expand_staged_folder_media_files(
-                    quark_provider,
-                    cookie_quark,
+                    source_provider_obj,
+                    source_cookie,
                     str(folder.get("id", "") or ""),
                 )
                 missing, why = _select_missing_episode_files(
@@ -1459,7 +1540,7 @@ def register_cross_copy_from_candidates(
                     or item_name
                     or "跨盘复制"
                 ),
-                source_provider="quark",
+                source_provider=source_name,
                 target_provider=target_provider,
                 source_file_id=item_id,
                 target_savepath=_cross_copy_target_savepath(task, candidate),
@@ -1488,7 +1569,7 @@ def register_cross_copy_from_candidates(
                 files_here += 1
             logs.append(
                 (
-                    f"跨盘补源已入队：夸克{'文件夹' if is_folder else ''} → {target_label}"
+                    f"跨盘补源已入队：{source_label}{'文件夹' if is_folder else ''} → {target_label}"
                     f"（{item_name or share_url[:40]}，任务 #{job_id}）",
                     # 「命中并已入队」是补源这条链上最该被看见的结论，用 success 让它在
                     # 日志里显绿；以前是 info，和「搜索中/等待中」一个颜色，读者要逐行

@@ -249,16 +249,18 @@
             return getResourceProviderByLinkType(normalized);
         }
 
-        // 首期跨盘保存只支持「夸克分享 → 115」。
+        // 分享跨盘保存的源盘：夸克、阿里云盘（都要先转存到源盘中转再复制）。
+        const RESOURCE_CROSS_COPY_SHARE_SOURCES = ['quark', 'aliyun'];
+
+        // 跨盘保存目标：其它已启用且支持上传的网盘（如 115），按 capabilities 的 providerMeta 过滤。
         function getResourceCrossCopyTargetOptions(sourceProvider) {
             const source = String(sourceProvider || '').trim().toLowerCase();
-            if (!source || source !== 'quark') return [];
+            if (!source || !RESOURCE_CROSS_COPY_SHARE_SOURCES.includes(source)) return [];
             return getProviderMeta().filter(p => (
                 !!p
                 && p.enabled
                 && p.supports_upload
                 && p.name !== source
-                && p.name === '115'
             ));
         }
 

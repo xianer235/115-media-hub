@@ -1283,10 +1283,10 @@ async def create_resource_job_endpoint(request: Request) -> Dict[str, Any]:
             return JSONResponse(status_code=400, content={"ok": False, "msg": f"{share_provider.label} 未启用"})
         if not share_provider.get_cookie(cfg):
             return JSONResponse(status_code=400, content={"ok": False, "msg": f"请先在参数配置中填写 {share_provider.label} 认证信息"})
-        # 跨盘保存：先转存到源网盘中转，再跨盘复制到目标网盘（首期只支持夸克分享 → 115）。
+        # 跨盘保存：先转存到源网盘中转，再跨盘复制到目标网盘（支持夸克、阿里云盘分享）。
         requested_target = str(data.get("target_provider", "") or "").strip().lower()
         if requested_target and requested_target != share_provider.name:
-            if share_provider.name != "quark":
+            if share_provider.name not in ("quark", "aliyun"):
                 return JSONResponse(
                     status_code=400,
                     content={"ok": False, "msg": f"{share_provider.label} 分享暂不支持跨盘保存"},

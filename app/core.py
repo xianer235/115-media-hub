@@ -2503,7 +2503,9 @@ SUBSCRIPTION_ORGANIZE_OPTION_DEFAULTS: Dict[str, Any] = {
 # 「优先跨盘」（prefer）已删除：同盘有资源时转存是服务端秒传，跨盘要下载再上传，
 # 命中也复制纯属浪费；且注册判缺用导入前状态，会和同盘导入重复下载同一批集。
 SUBSCRIPTION_CROSS_COPY_MODES = ("off", "fallback")
-SUBSCRIPTION_CROSS_COPY_SOURCE_PROVIDERS = ("quark",)
+# 订阅跨盘补源已接通的源网盘（顺序即优先级：前一个补到就停）。
+# 夸克与阿里云盘的分享协议都已接入；115 分享本身要走 115 自己的转存链路，不在此列。
+SUBSCRIPTION_CROSS_COPY_SOURCE_PROVIDERS = ("quark", "aliyun")
 
 
 def normalize_subscription_cross_copy_mode(value: Any) -> str:

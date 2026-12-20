@@ -114,7 +114,7 @@ class CrossCopyFrontendTest(unittest.TestCase):
         self.assertNotIn('name="subscription_cross_copy_mode"', subscription_modal)
         self.assertIn("cross_copy_mode: getSubscriptionCrossCopyMode()", subscription_ui)
         self.assertIn("cross_copy_sources: getSelectedSubscriptionCrossCopySources()", subscription_ui)
-        self.assertIn("目前跨盘补源只支持夸克网盘，请勾选夸克作为源网盘", subscription_ui)
+        self.assertIn("跨盘补源支持从夸克网盘、阿里云盘复制资源，请勾选至少一个源网盘", subscription_ui)
         self.assertIn("setSubscriptionCrossCopyMode(task.cross_copy_mode || 'off')", subscription_ui)
 
 

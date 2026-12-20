@@ -650,7 +650,7 @@
             // 命中记录，否则「上次命中」的信息就丢了。计数由后端实时聚合，不落库。
             const copyingCount = Math.max(0, Number(payload.cross_copy_active_count || 0) || 0);
             const copyingBadgeHtml = copyingCount > 0
-                ? `<span class="subscription-last-hit-badge subscription-last-hit-badge-copying" title="${escapeHtml(`${copyingCount} 个跨盘复制任务正在从夸克下载并上传，完成后会自动更新命中记录`)}">跨盘补源中 · ${copyingCount} 个任务</span>`
+                ? `<span class="subscription-last-hit-badge subscription-last-hit-badge-copying" title="${escapeHtml(`${copyingCount} 个跨盘复制任务正在从源网盘下载并上传，完成后会自动更新命中记录`)}">跨盘补源中 · ${copyingCount} 个任务</span>`
                 : '';
             // 补源失败：资源是找到了，但复制（下载/上传）没成功。和「尚未命中」必须
             // 一眼分得开，否则用户会以为兜底也没找到、白白去手动找资源。只在没有
@@ -1872,12 +1872,15 @@
             }
         }
 
-        // 补源真正接通的源网盘：必须与后端 app/services/subscription_cross_copy.py 的
-        // SUPPORTED_SOURCE_PROVIDERS 保持一致。跨盘复制引擎支持 115/夸克/阿里互传，
-        // 但订阅补源只接通了夸克作源，这里不能直接照搬「能当源」的能力表，
-        // 否则界面能勾、后端静默跳过。
-        const SUBSCRIPTION_CROSS_COPY_SUPPORTED_SOURCES = ['quark'];
-        const SUBSCRIPTION_CROSS_COPY_FALLBACK_SOURCES = [{ name: 'quark', label: '夸克网盘' }];
+        // 补源真正接通的源网盘：必须与后端 app/core.py 的
+        // SUBSCRIPTION_CROSS_COPY_SOURCE_PROVIDERS 保持一致。跨盘复制引擎支持
+        // 115/夸克/阿里互传，订阅补源接通的是夸克与阿里云盘作源；
+        // 这里不能直接照搬「能当源」的能力表，否则界面能勾、后端静默跳过。
+        const SUBSCRIPTION_CROSS_COPY_SUPPORTED_SOURCES = ['quark', 'aliyun'];
+        const SUBSCRIPTION_CROSS_COPY_FALLBACK_SOURCES = [
+            { name: 'quark', label: '夸克网盘' },
+            { name: 'aliyun', label: '阿里云盘' },
+        ];
         let subscriptionCrossCopySourcesCache = null;
         let subscriptionCrossCopySourcesPromise = null;
         let subscriptionCrossCopyPendingSources = [];
@@ -1976,9 +1979,9 @@
                 if (disabled) {
                     hintEl.textContent = '已关闭：只用自家网盘候选，不做跨盘复制。';
                 } else if (!getSelectedSubscriptionCrossCopySources().length) {
-                    hintEl.textContent = '请勾选夸克网盘作为源网盘。目前跨盘补源只支持从夸克网盘复制资源，其他网盘还没接通。';
+                    hintEl.textContent = '请勾选夸克网盘或阿里云盘作为源网盘。跨盘补源支持从夸克网盘、阿里云盘复制资源。';
                 } else {
-                    hintEl.textContent = '复制只读取源网盘，不会删除源文件；暂存位置和空间预检在参数配置的「存储位置」中设置。目前源网盘仅支持夸克。';
+                    hintEl.textContent = '复制只读取源网盘，不会删除源文件；暂存位置和空间预检在参数配置的「存储位置」中设置。目前源网盘支持夸克网盘、阿里云盘，按勾选顺序优先使用靠前的源。';
                 }
             }
             void loadSubscriptionCrossCopySources().then(sources => {
@@ -2228,7 +2231,7 @@
                 .filter(item => item && item !== task.provider)
                 .filter(item => SUBSCRIPTION_CROSS_COPY_SUPPORTED_SOURCES.includes(item));
             if (crossCopyMode !== 'off' && !crossCopySources.length) {
-                return showToast('目前跨盘补源只支持夸克网盘，请勾选夸克作为源网盘，或关闭跨盘补源', { tone: 'warn', duration: 3400, placement: 'top-center' });
+                return showToast('跨盘补源支持从夸克网盘、阿里云盘复制资源，请勾选至少一个源网盘，或关闭跨盘补源', { tone: 'warn', duration: 3400, placement: 'top-center' });
             }
             task.cross_copy_mode = crossCopyMode === 'off' ? 'off' : crossCopyMode;
             task.cross_copy_sources = task.cross_copy_mode === 'off' ? [] : crossCopySources;

@@ -218,6 +218,41 @@ class ResourceCrossCopyRouteTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mocks.match_monitor.call_args.kwargs["provider"], "115")
         self.assertEqual(mocks.match_inbox.call_args.kwargs["provider"], "115")
 
+    async def test_aliyun_share_to_115_sets_cross_copy_fields(self):
+        share = FakeShareProvider(
+            name="aliyun", label="阿里云盘", link_type="aliyun", cookie="cookie-aliyun"
+        )
+        target = FakeTargetProvider()
+        stack, mocks = self.patch_route(
+            share_provider=share,
+            provider_map={"aliyun": share, "115": target},
+            cfg={"provider_enabled": {"aliyun": True, "115": True}},
+        )
+        try:
+            response = await self.endpoint()(
+                FakeJsonRequest(
+                    {
+                        "resource": {
+                            "title": "测试电影",
+                            "link_url": "https://www.alipan.com/s/abc123",
+                            "link_type": "aliyun",
+                        },
+                        "savepath": "影视库/电影",
+                        "target_provider": "115",
+                        "share_selection": {"selected_entries": [SAMPLE_ENTRY]},
+                    }
+                )
+            )
+        finally:
+            for p in stack:
+                p.stop()
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["target_provider"], "115")
+        _resource, payload = mocks.create_job.call_args.args
+        self.assertEqual(payload["extra"]["cross_copy_target_provider"], "115")
+        self.assertEqual(payload["extra"]["cross_copy_target_label"], "115网盘")
+
     async def test_same_provider_target_keeps_same_disk_behavior(self):
         stack, mocks = self.patch_route()
         try:
@@ -664,6 +699,109 @@ class ResourceCrossCopyServiceTest(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertIn("转存到夸克网盘中转后没有可复制的条目", str(ctx.exception))
         create_mock.assert_not_called()
+
+    async def test_aliyun_share_cross_save_creates_jobs_from_aliyun_source(self):
+        share_provider = SimpleNamespace(name="aliyun", label="阿里云盘")
+        target_provider = SimpleNamespace(name="115", label="115网盘")
+        staged = {
+            "folder_id": "staging-dir",
+            "folders": [],
+            "files": [{"id": "f1", "name": "a.mkv", "is_dir": False, "size": 10}],
+            "skipped": [],
+        }
+        created = []
+
+        def fake_create(**kwargs):
+            created.append(kwargs)
+            return 301
+
+        with patch.object(sc, "_stage_share_to_quark", return_value=staged) as stage_mock, patch.object(
+            ccj, "create_cross_copy_job", side_effect=fake_create
+        ), patch.object(ccj, "submit_cross_copy_job"), patch.object(
+            resource_service, "update_resource_job"
+        ) as update_mock, patch.object(
+            resource_service, "update_resource_item_status"
+        ):
+            await resource_service._run_resource_cross_copy_save(
+                job={"id": 80, "title": "测试资源", "savepath": "影视库/电影"},
+                job_id=80,
+                resource_id=0,
+                resource={},
+                share_provider=share_provider,
+                provider_cookie="ac",
+                share_url="https://www.alipan.com/s/abc123",
+                receive_code="",
+                job_extra={},
+                job_selection={"selected_entries": [SAMPLE_ENTRY]},
+                target_provider=target_provider,
+                target_cookie="115c",
+                folder_id="dir-115",
+                target_label="115网盘",
+            )
+
+        self.assertEqual(stage_mock.call_args.args[0], share_provider)
+        self.assertEqual(stage_mock.call_args.args[1], "ac")
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0]["source_provider"], "aliyun")
+        self.assertEqual(created[0]["target_provider"], "115")
+        self.assertEqual(created[0]["source_share_url"], "https://www.alipan.com/s/abc123")
+        fields = update_mock.call_args.kwargs
+        self.assertEqual(fields["status"], "submitted")
+        self.assertIn("已转存到阿里云盘中转，正在跨盘复制到115网盘", fields["status_detail"])
+
+    async def test_run_resource_job_allows_aliyun_share_cross_copy(self):
+        share_provider = FakeShareProvider(
+            name="aliyun", label="阿里云盘", link_type="aliyun", cookie="ac"
+        )
+        target_provider = FakeTargetProvider()
+        extra = {
+            "cross_copy_target_provider": "115",
+            "cross_copy_target_label": "115网盘",
+            "snapshot": {"receive_code": ""},
+        }
+        job = {
+            "id": 68,
+            "resource_id": 0,
+            "title": "测试电影",
+            "link_url": "https://www.alipan.com/s/abc123",
+            "link_type": "aliyun",
+            "folder_id": "",
+            "savepath": "影视库/电影",
+            "extra": extra,
+            "extra_json": json.dumps(extra),
+            "_snapshot": {"receive_code": ""},
+        }
+        cross_save = mock.AsyncMock()
+        with patch.object(resource_service, "get_resource_job", return_value=job), patch.object(
+            resource_service, "get_resource_item", return_value={}
+        ), patch.object(
+            resource_service,
+            "get_config",
+            return_value={"provider_enabled": {"aliyun": True, "115": True}},
+        ), patch.object(
+            resource_service, "_get_share_receive_provider_by_link_type", return_value=share_provider
+        ), patch.object(
+            resource_service,
+            "get_provider_or_none",
+            side_effect=lambda name: {"aliyun": share_provider, "115": target_provider}.get(name),
+        ), patch.object(resource_service, "update_resource_job"), patch.object(
+            resource_service, "update_resource_item_status"
+        ), patch.object(
+            resource_service, "apply_share_receive_code_to_url", side_effect=lambda url, code: url
+        ), patch.object(
+            resource_service, "_run_resource_cross_copy_save", cross_save
+        ), patch.object(
+            resource_service, "release_process_memory"
+        ):
+            await resource_service.run_resource_job(68)
+
+        cross_save.assert_awaited_once()
+        kwargs = cross_save.await_args.kwargs
+        self.assertIs(kwargs["share_provider"], share_provider)
+        self.assertIs(kwargs["target_provider"], target_provider)
+        self.assertEqual(kwargs["provider_cookie"], "ac")
+        self.assertEqual(kwargs["target_cookie"], "cookie-115")
+        self.assertEqual(kwargs["folder_id"], "target-folder-115")
 
     async def test_cancel_resource_job_cancels_linked_cross_copy_jobs(self):
         job = {
