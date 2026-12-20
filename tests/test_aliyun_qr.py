@@ -6,6 +6,7 @@ import types
 import unittest
 from unittest import mock
 
+from app import core as app_core
 from app.providers import aliyun_qr
 from app.routes import settings as settings_routes
 
@@ -181,6 +182,7 @@ class AliyunQrRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["aliyun_refresh_token"], "web-rt-new")
         self.assertFalse(saved["aliyun_token_is_access"])
         self.assertEqual(saved["aliyun_access_expires_at"], 0)
+        self.assertTrue(saved["provider_enabled"]["aliyun"])
         provider.reset_auth_cache.assert_called_once()
         provider.probe_connectivity.assert_called_once_with("web-rt-new")
 
@@ -193,6 +195,30 @@ class AliyunQrRoutesTest(unittest.IsolatedAsyncioTestCase):
 
 
 class AliyunPastedTokenModeTest(unittest.TestCase):
+    def test_enable_aliyun_provider_preserves_other_switches(self):
+        cfg = {"provider_enabled": {"115": True, "quark": False, "aliyun": False}}
+        settings_routes._enable_aliyun_provider(cfg)
+        self.assertEqual(
+            cfg["provider_enabled"],
+            {"115": True, "quark": False, "aliyun": True},
+        )
+
+    def test_legacy_configured_token_migrates_aliyun_enabled_once(self):
+        legacy = app_core.normalize_config({
+            "aliyun_refresh_token": "web-refresh-token",
+            "provider_enabled": {"115": True, "quark": True, "aliyun": False},
+        })
+        self.assertTrue(legacy["provider_enabled"]["aliyun"])
+        self.assertTrue(legacy["aliyun_provider_enabled_migrated"])
+
+        # 迁移标记落盘后，用户手动关掉开关不会被再次改回启用
+        turned_off = app_core.normalize_config({
+            "aliyun_refresh_token": "web-refresh-token",
+            "aliyun_provider_enabled_migrated": True,
+            "provider_enabled": {"115": True, "quark": True, "aliyun": False},
+        })
+        self.assertFalse(turned_off["provider_enabled"]["aliyun"])
+
     def test_refresh_token_clears_access_mode_and_expiry(self):
         cfg = {"aliyun_token_is_access": True, "aliyun_access_expires_at": 999}
         pasted = settings_routes._apply_aliyun_pasted_token_mode(

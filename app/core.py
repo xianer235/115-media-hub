@@ -3729,6 +3729,16 @@ def normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         fallback=TG_CHANNEL_SYNC_LIMIT_DEFAULT,
     )
     merged["provider_enabled"] = normalize_provider_enabled_config(merged)
+    # 升级兼容：旧配置里阿里云盘默认写成了「未启用」，即使已经扫码登录过。
+    # 只在首次迁移（尚未写入标记）且确实有阿里凭据时自动打开一次；之后用户在
+    # 设置页手动关掉会带上标记，不再被改回来。
+    if not merged.get("aliyun_provider_enabled_migrated"):
+        if str(merged.get("aliyun_refresh_token", "") or "").strip():
+            enabled_map = dict(merged.get("provider_enabled") or {})
+            if not enabled_map.get("aliyun"):
+                enabled_map["aliyun"] = True
+                merged["provider_enabled"] = enabled_map
+            merged["aliyun_provider_enabled_migrated"] = True
     stored_pw = str(merged.get("password", "") or "")
     if stored_pw and not is_password_hashed(stored_pw):
         merged["password"] = hash_password(stored_pw)

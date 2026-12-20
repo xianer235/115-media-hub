@@ -529,6 +529,9 @@ async def _list_resource_share_entries_with_provider(
         raw_text,
         receive_code,
     )
+    # 其他网盘（如阿里云盘）统一走 base 的分享接口：签名只接受
+    # (cookie, share_payload, cid, offset, limit)，不能带 115/夸克专用读取器的
+    # include_diagnostics 诊断参数，否则直接 TypeError。
     result = await run_resource_browse_io(
         provider.list_share_entries,
         cookie,
@@ -536,7 +539,6 @@ async def _list_resource_share_entries_with_provider(
         cid,
         offset,
         limit,
-        include_diagnostics=True,
     )
     return _normalize_provider_share_entries_result(
         provider,

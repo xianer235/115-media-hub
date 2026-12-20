@@ -1729,6 +1729,12 @@ async function finishAliyunQrLogin(data) {
         !probeOk
     );
     _aliyunQrResetButton();
+    // 后端登录成功时已自动启用阿里云盘，这里同步页面开关与 providerMeta，
+    // 免得紧接着去资源中心导入时仍按「未启用」判断。
+    const enabledEl = document.getElementById('provider_enabled_aliyun');
+    if (enabledEl) enabledEl.checked = true;
+    const aliyunMeta = (window.providerMeta || []).find(p => p && p.name === 'aliyun');
+    if (aliyunMeta) aliyunMeta.enabled = true;
     if (typeof window.checkCookieHealthProvider === 'function') {
         window.checkCookieHealthProvider('aliyun');
     }

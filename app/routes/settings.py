@@ -59,6 +59,18 @@ def _reset_aliyun_provider_auth_cache() -> None:
             pass
 
 
+def _enable_aliyun_provider(cfg: Dict[str, Any]) -> None:
+    """阿里登录/授权成功后顺手打开「启用」开关。
+
+    阿里云盘默认不在自动启用的网盘里；用户主动扫码/授权就是明确要用它，
+    不自动打开的话资源中心跨盘保存和跨盘任务都会报「阿里云盘 未启用」。
+    """
+    enabled = cfg.get("provider_enabled")
+    enabled_map = dict(enabled) if isinstance(enabled, dict) else {}
+    enabled_map["aliyun"] = True
+    cfg["provider_enabled"] = enabled_map
+
+
 def _apply_aliyun_pasted_token_mode(merged_cfg: Dict[str, Any], incoming_payload: Dict[str, Any]) -> bool:
     """按设置页手动粘贴的阿里凭证形态切换令牌模式，返回是否粘贴了新凭证。
 
@@ -616,6 +628,7 @@ async def post_aliyun_oauth_complete(request: Request) -> JSONResponse:
         cfg["aliyun_refresh_token"] = refresh_token
         cfg["aliyun_token_is_access"] = False
         cfg["aliyun_access_expires_at"] = 0
+    _enable_aliyun_provider(cfg)
     save_config(cfg)
     _reset_aliyun_provider_auth_cache()
 
@@ -678,6 +691,7 @@ async def get_aliyun_qrcode_status(request: Request) -> JSONResponse:
     cfg["aliyun_refresh_token"] = refresh_token
     cfg["aliyun_token_is_access"] = False
     cfg["aliyun_access_expires_at"] = 0
+    _enable_aliyun_provider(cfg)
     save_config(cfg)
     _reset_aliyun_provider_auth_cache()
 

@@ -1202,6 +1202,58 @@ class CrossCopyResourceShareCleanupTest(ResourceCrossCopyDbTestBase):
         self.assertIn("supports_upload", caps["115"])
 
 
+class ResourceShareBrowseGenericProviderTest(unittest.IsolatedAsyncioTestCase):
+    """通用分享浏览分支必须兼容真实 Provider 的 list_share_entries 签名。"""
+
+    async def test_aliyun_share_browse_does_not_pass_unknown_diagnostics_kwarg(self):
+        from app.providers.aliyun import AliyunProvider
+
+        provider = AliyunProvider()
+        page = {
+            "items": [
+                {
+                    "file_id": "ali-file-1",
+                    "name": "示例电影.mkv",
+                    "type": "file",
+                    "size": 2048,
+                    "parent_file_id": "root",
+                    "drive_id": "drive-1",
+                },
+                {
+                    "file_id": "ali-dir-1",
+                    "name": "剧集文件夹",
+                    "type": "folder",
+                    "parent_file_id": "root",
+                    "drive_id": "drive-1",
+                },
+            ],
+            "next_marker": "",
+        }
+        with mock.patch.object(AliyunProvider, "_is_open_access_mode", return_value=False), \
+             mock.patch.object(AliyunProvider, "_get_share_token", return_value="share-token-1"), \
+             mock.patch.object(AliyunProvider, "_list_share_page", return_value=page) as page_mock:
+            result = await resource_routes._list_resource_share_entries_with_provider(
+                provider,
+                "refresh-token",
+                "https://www.alipan.com/s/abc123",
+                "",
+                "",
+                "0",
+                0,
+                100,
+                paged=False,
+                folders_only=False,
+            )
+
+        self.assertEqual([entry["id"] for entry in result["entries"]], ["ali-file-1", "ali-dir-1"])
+        self.assertTrue(result["entries"][1]["is_dir"])
+        self.assertEqual(result["share_code"], "abc123")
+        self.assertEqual(result["count"], 2)
+        self.assertFalse(result["has_more"])
+        # 根目录传 "0" 时阿里分享接口要的是 "root"
+        self.assertEqual(page_mock.call_args.args[3], "root")
+
+
 class ResourceCrossCopyFrontendTest(unittest.TestCase):
     def test_template_has_target_provider_selector_before_save_dir(self):
         html = (ROOT / "templates/partials/modals/resource_import.html").read_text(encoding="utf-8")
