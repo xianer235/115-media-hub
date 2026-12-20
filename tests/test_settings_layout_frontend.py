@@ -133,6 +133,19 @@ class SettingsSectionLayoutFrontendTest(unittest.TestCase):
         self.assertIn("html.theme-day .settings-section-navbar", css)
         self.assertIn(".settings-help-fold[open] > summary", css)
 
+    def test_system_section_is_named_account_and_storage_with_clear_split(self):
+        # 原「系统与存储」名不副实；拆成「账号与安全」+「跨盘复制与暂存」两块，
+        # 暂存目录独立保存按钮要写明立即生效，避免和顶部「保存全部配置」混淆。
+        self.assertIn('data-settings-title="账号与存储"', self.template)
+        self.assertIn('data-settings-nav-label="账号与存储"', self.template)
+        self.assertIn(">账号与安全<", self.template)
+        self.assertIn(">跨盘复制与暂存<", self.template)
+        self.assertIn("保存目录（立即生效）", self.template)
+        self.assertNotIn("<style>", self.template)
+        self.assertIn(".settings-subgroup-title", INDEX_CSS_PATH.read_text(encoding="utf-8"))
+        # 反引号必须渲染成代码样式，不能原样留在页面上
+        self.assertNotIn("`X-Webhook-Token`", self.template)
+
 
 class SettingsPlaybackSplitTest(unittest.TestCase):
     """0.16.9：原「播放与点播」拆成「STRM 设置」与「Seerr 与影视库」两个一级分区。"""

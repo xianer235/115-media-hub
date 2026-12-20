@@ -55,6 +55,9 @@ services:
       - ./strm:/app/strm
       - ./config:/app/config
       - ./logs:/app/logs
+      # 跨盘复制暂存目录（可选）：不挂也能用，暂存会落在 config 卷里。
+      # 推荐映射到机械硬盘或 NAS，避免大文件反复读写消耗固态硬盘寿命。
+      - ./storage:/app/storage
     environment:
       - TZ=Asia/Shanghai
 ```
@@ -72,7 +75,7 @@ cp .env.example .env      # 按需改端口、目录、时区
 docker compose up -d --build
 ```
 
-**两种方式别混用**：方式 A 的默认目录是 `./strm` `./config` `./logs`；仓库 `compose.yml` 读 `.env`，默认落在 `./data/strm` `./data/config` `./data/logs`。从 A 切到 B（或反过来）前，先把旧目录里的数据搬过去，否则看起来像「配置全丢了」。
+**两种方式别混用**：方式 A 的默认目录是 `./strm` `./config` `./logs`（另可加可选的 `./storage` 暂存区）；仓库 `compose.yml` 读 `.env`，默认落在 `./data/strm` `./data/config` `./data/logs`。从 A 切到 B（或反过来）前，先把旧目录里的数据搬过去，否则看起来像「配置全丢了」。
 
 | | 方式 A 拉镜像 | 方式 B 本地构建 |
 | --- | --- | --- |
@@ -85,7 +88,7 @@ docker compose up -d --build
 
 - 打开 `http://服务器IP:18080`
 - 默认账号 `admin` / 密码 `admin123`
-- **登录后第一件事**：到「参数配置 → 系统与存储 → 账号、签名密钥与油猴脚本」改掉默认密码，顺手生成一个签名密钥（Webhook 要用）
+- **登录后第一件事**：到「参数配置 → 账号与存储 → 账号与安全」改掉默认密码，顺手生成一个签名密钥（Webhook 要用）
 
 ### 持久化目录
 
@@ -97,7 +100,7 @@ docker compose up -d --build
 | `/app/config/.session_secret` | 登录会话密钥（丢了只是所有人重新登录） |
 | `/app/logs/*.log` | `task.log` / `monitor.log` / `subscription.log` |
 | `/app/strm` | 生成的 `.strm` 播放文件，可随时重建 |
-| `/app/storage` | 跨盘复制暂存区（可选，不挂就落在 config 卷里） |
+| `/app/storage` | 跨盘复制暂存区（可选，不挂就落在 config 卷里；推荐映射到机械硬盘，减少固态硬盘写入损耗） |
 
 ### 升级
 

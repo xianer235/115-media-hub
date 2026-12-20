@@ -2658,46 +2658,98 @@
             height: 1px;
             background: linear-gradient(90deg, rgba(56, 189, 248, 0.32), transparent 52%);
         }
-        /* ---- 跨盘复制暂存目录（选目录 + 手动兜底） ---- */
+        /* 设置页分组小标题（原写在 settings.html 内联 <style> 里，统一收进这里）。 */
+        .settings-subgroup {
+            padding-top: 0.25rem;
+        }
+        .settings-subgroup + .settings-subgroup {
+            padding-top: 1.25rem;
+            border-top: 1px dashed var(--border, rgba(148, 163, 184, 0.35));
+        }
+        .settings-subgroup-title {
+            font-size: 0.8rem;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            color: var(--muted, #94a3b8);
+            margin-bottom: 0.25rem;
+        }
+        /* ---- 跨盘复制暂存目录（选目录 + 手动兜底） ----
+           配色走 --st-* 变量：默认深色，html.theme-day 下整套覆盖，避免硬编码色值在日间不可读。 */
+        #settings-storage {
+            --st-surface: rgba(15, 23, 42, 0.5);
+            --st-surface-strong: rgba(2, 6, 23, 0.55);
+            --st-border: rgba(51, 65, 85, 0.8);
+            --st-text: #f1f5f9;
+            --st-muted: #94a3b8;
+            --st-path: #7dd3fc;
+            --st-ok: #34d399;
+            --st-warn: #fbbf24;
+            --st-danger: #f87171;
+            --st-code-bg: rgba(30, 41, 59, 0.7);
+        }
+        html.theme-day #settings-storage {
+            --st-surface: var(--surface-soft, #f8fafc);
+            --st-surface-strong: #ffffff;
+            --st-border: var(--border, #d9e2ec);
+            --st-text: var(--text, #0f172a);
+            --st-muted: var(--muted, #475569);
+            --st-path: #0369a1;
+            --st-ok: var(--success, #15803d);
+            --st-warn: var(--warn, #b45309);
+            --st-danger: var(--danger, #dc2626);
+            --st-code-bg: rgba(226, 232, 240, 0.8);
+        }
         .settings-storage-card {
+            border: 1px solid var(--st-border);
+            background: var(--st-surface);
             border-radius: 1rem;
-            border: 1px solid rgba(51, 65, 85, 0.95);
-            background: rgba(15, 23, 42, 0.72);
-            padding: 0.9rem;
+            padding: 1rem;
             display: flex;
             flex-direction: column;
             gap: 0.7rem;
         }
+        .settings-storage-card[hidden] { display: none; }
         .settings-storage-card-head {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 0.75rem;
+            margin-bottom: 0.25rem;
         }
         .settings-storage-card-title {
-            font-size: 0.78rem;
-            font-weight: 800;
-            color: #e2e8f0;
+            font-size: 0.875rem;
+            font-weight: 700;
+            color: var(--st-text);
         }
         .settings-storage-hint {
             font-size: 0.72rem;
             line-height: 1.6;
-            color: #94a3b8;
+            color: var(--st-muted);
         }
         .settings-storage-current {
+            border: 1px solid var(--st-border);
+            background: var(--st-surface-strong);
+            border-radius: 0.75rem;
+            padding: 0.85rem 1rem;
             display: flex;
             flex-direction: column;
-            gap: 0.3rem;
+            gap: 0.35rem;
         }
         .settings-storage-dir-path {
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            font-size: 0.86rem;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.9rem;
             font-weight: 700;
-            color: #7dd3fc;
+            color: var(--st-path);
             word-break: break-all;
         }
-        .settings-storage-meta { font-size: 0.72rem; color: #94a3b8; }
-        .settings-storage-meta.is-bad { color: #f87171; }
+        .settings-storage-meta {
+            font-size: 0.75rem;
+            line-height: 1.5rem;
+            color: var(--st-ok);
+        }
+        .settings-storage-meta.is-bad { color: var(--st-danger); }
+        .settings-storage-meta.is-warn { color: var(--st-warn); }
         .settings-storage-warning {
             border-radius: 0.7rem;
             border: 1px solid rgba(245, 158, 11, 0.42);
@@ -2712,6 +2764,7 @@
             flex-wrap: wrap;
             gap: 0.5rem;
             align-items: center;
+            margin-top: 0.25rem;
         }
         .settings-storage-form {
             display: flex;
@@ -2719,7 +2772,7 @@
             gap: 0.6rem;
             align-items: flex-end;
         }
-        .settings-storage-form > label { flex: 1 1 16rem; }
+        .settings-storage-form > label { flex: 1 1 16rem; min-width: 0; }
         .settings-storage-candidates {
             display: flex;
             flex-direction: column;
@@ -2797,23 +2850,29 @@
         }
         .settings-storage-manual > summary:hover { color: #cbd5e1; }
         .settings-storage-status {
-            border-radius: 0.7rem;
-            border: 1px solid rgba(51, 65, 85, 0.9);
-            background: rgba(15, 23, 42, 0.8);
-            padding: 0.55rem 0.7rem;
-            font-size: 0.72rem;
-            line-height: 1.6;
-            color: #cbd5e1;
-        }
-        .settings-storage-status.is-bad {
-            border-color: rgba(248, 113, 113, 0.42);
-            background: rgba(69, 10, 10, 0.35);
-            color: #fca5a5;
+            border-radius: 0.75rem;
+            padding: 0.6rem 0.9rem;
+            font-size: 0.75rem;
+            line-height: 1.5rem;
+            margin-top: 0.6rem;
+            border: 1px solid var(--st-border);
+            color: var(--st-muted);
+            background: var(--st-surface-strong);
         }
         .settings-storage-status.is-ok {
-            border-color: rgba(52, 211, 153, 0.4);
-            background: rgba(6, 78, 59, 0.3);
-            color: #6ee7b7;
+            color: var(--st-ok);
+            border-color: var(--st-ok);
+        }
+        .settings-storage-status.is-bad {
+            color: var(--st-danger);
+            border-color: var(--st-danger);
+        }
+        #settings-storage code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.92em;
+            background: var(--st-code-bg);
+            border-radius: 0.3rem;
+            padding: 0.05rem 0.3rem;
         }
         .settings-info-note {
             padding: 0.75rem;
@@ -19253,15 +19312,6 @@
         }
         html.theme-day .settings-help-fold > summary { color: #475569; }
         html.theme-day .settings-help-fold[open] > summary { border-bottom-color: #dbe4ee; }
-        html.theme-day .settings-storage-card {
-            border-color: #dbe4ee;
-            background: rgba(248, 250, 252, 0.95);
-        }
-        html.theme-day .settings-storage-card-title { color: #0f172a; }
-        html.theme-day .settings-storage-hint { color: #64748b; }
-        html.theme-day .settings-storage-dir-path { color: #0369a1; }
-        html.theme-day .settings-storage-meta { color: #64748b; }
-        html.theme-day .settings-storage-meta.is-bad { color: #dc2626; }
         html.theme-day .settings-storage-warning {
             border-color: rgba(217, 119, 6, 0.35);
             background: #fffbeb;
@@ -19300,21 +19350,6 @@
         html.theme-day .settings-storage-manual { border-top-color: #e2e8f0; }
         html.theme-day .settings-storage-manual > summary { color: #475569; }
         html.theme-day .settings-storage-manual > summary:hover { color: #0f172a; }
-        html.theme-day .settings-storage-status {
-            border-color: #dbe4ee;
-            background: #f8fafc;
-            color: #334155;
-        }
-        html.theme-day .settings-storage-status.is-bad {
-            border-color: #fecaca;
-            background: #fef2f2;
-            color: #b91c1c;
-        }
-        html.theme-day .settings-storage-status.is-ok {
-            border-color: #bbf7d0;
-            background: #f0fdf4;
-            color: #15803d;
-        }
         @media (max-width: 767px) {
             .settings-section-navbar {
                 flex-direction: column;

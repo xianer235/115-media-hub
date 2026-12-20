@@ -11,10 +11,11 @@ services:
       - ${MH_STRM_DIR:-./data/strm}:/app/strm
       - ${MH_LOGS_DIR:-./data/logs}:/app/logs
       - ${MH_CONFIG_DIR:-./data/config}:/app/config
-      # 额外存储（跨盘复制暂存区用）。/app/storage 这个路径没有被其它功能占用，可以直接拿它当挂载点：
+      # 额外存储（跨盘复制暂存区，可选）。/app/storage 这个路径没有被其它功能占用，可以直接拿它当挂载点：
       #   1) 在 .env 里把 MH_STORAGE_DIR 换成你的大盘 / 机械硬盘 / NAS 路径
       #   2) 重建容器：docker compose up -d --force-recreate
-      #   3) 设置页「参数配置 → 本地存储位置 → 更换目录」，列表里会自动出现它，点一下选中保存
+      #   3) 设置页「参数配置 → 账号与存储 → 跨盘复制与暂存 → 更换暂存目录」，列表里会自动出现它，点一下选中保存
+      # 推荐放在机械硬盘上：跨盘复制会先完整下载再上传，大文件反复读写放在固态盘上会加速写入损耗和寿命消耗。
       # macOS 用 /Volumes/media，Linux/NAS 用 /mnt/hdd 这类路径。不映射也能用：暂存默认落在 config 卷。
       - ${MH_STORAGE_DIR:-./data/storage}:/app/storage
 

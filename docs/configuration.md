@@ -37,7 +37,7 @@
 - `TMDB_API_BASE_URL` / `TMDB_IMAGE_BASE_URL`：需要自定义 TMDB 访问地址时再配置
 - `RESOURCE_JOB_COMPLETED_KEEP` / `RESOURCE_JOB_FAILED_KEEP`：任务中心完成/失败记录保留上限，默认 `1000` / `500`
 - `RESOURCE_JOB_PRUNE_INTERVAL_SECONDS`：任务历史后台清理间隔秒数，默认 `600`（范围 60–86400）
-- `CROSS_COPY_MAX_CONCURRENT`：同时运行的跨盘复制任务数，默认 `3`（范围 1–8；排队中的任务不占名额）。**设置页「系统与存储 → 跨盘复制并发」的 `cross_copy_max_concurrent` 优先于本变量**，保存即生效并立刻补派发排队任务；老配置还没有该键时才会读这里的值
+- `CROSS_COPY_MAX_CONCURRENT`：同时运行的跨盘复制任务数，默认 `3`（范围 1–8；排队中的任务不占名额）。**设置页「账号与存储 → 跨盘复制与暂存 → 跨盘复制并发」的 `cross_copy_max_concurrent` 优先于本变量**，保存即生效并立刻补派发排队任务；老配置还没有该键时才会读这里的值
 - `CROSS_COPY_DOWNLOAD_SEGMENT_MB`：下载分段大小（MB），默认 `16`（范围 1–128）；夸克对整文件流式限速、对分段请求不限速，调小分段能更细地断点续传
 - `CROSS_COPY_DOWNLOAD_PARALLEL`：同任务内并行下载的段数，默认 `4`（范围 1–8；`1` 即串行，带宽充足时可调大）。**设置页的 `cross_copy_download_parallel` 优先于本变量**，保存即生效；上传侧始终单线程顺序分片，调太高只会抢带宽或触发取链限流
 - `CORS_ALLOW_ORIGINS` / `CORS_ALLOW_CREDENTIALS`：调用 Webhook 的跨域收窄，见 [webhook.md](webhook.md)

@@ -1,137 +1,3 @@
-        <style>
-            /* 存储位置卡片：只服务「本地存储位置」分区。
-               配色走 --st-* 变量：默认深色，html.theme-day 下整套覆盖为浅色，
-               避免硬编码色值在日间主题下不可读。 */
-            #settings-storage {
-                --st-surface: rgba(15, 23, 42, 0.5);
-                --st-surface-strong: rgba(2, 6, 23, 0.55);
-                --st-border: rgba(51, 65, 85, 0.8);
-                --st-text: #f1f5f9;
-                --st-muted: #94a3b8;
-                --st-path: #7dd3fc;
-                --st-ok: #34d399;
-                --st-warn: #fbbf24;
-                --st-danger: #f87171;
-                --st-code-bg: rgba(30, 41, 59, 0.7);
-            }
-            html.theme-day #settings-storage {
-                --st-surface: var(--surface-soft, #f8fafc);
-                --st-surface-strong: #ffffff;
-                --st-border: var(--border, #d9e2ec);
-                --st-text: var(--text, #0f172a);
-                --st-muted: var(--muted, #475569);
-                --st-path: #0369a1;
-                --st-ok: var(--success, #15803d);
-                --st-warn: var(--warn, #b45309);
-                --st-danger: var(--danger, #dc2626);
-                --st-code-bg: rgba(226, 232, 240, 0.8);
-            }
-            .settings-storage-card {
-                border: 1px solid var(--st-border);
-                background: var(--st-surface);
-                border-radius: 1rem;
-                padding: 1rem;
-            }
-            .settings-storage-card-head {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                justify-content: space-between;
-                gap: 0.75rem;
-                margin-bottom: 0.75rem;
-            }
-            .settings-storage-card-title {
-                font-size: 0.875rem;
-                font-weight: 700;
-                color: var(--st-text);
-            }
-            .settings-storage-current {
-                border: 1px solid var(--st-border);
-                background: var(--st-surface-strong);
-                border-radius: 0.75rem;
-                padding: 0.85rem 1rem;
-                display: flex;
-                flex-direction: column;
-                gap: 0.35rem;
-            }
-            .settings-storage-dir-path {
-                font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-                font-size: 0.9rem;
-                font-weight: 700;
-                color: var(--st-path);
-                word-break: break-all;
-            }
-            .settings-storage-meta {
-                font-size: 0.75rem;
-                line-height: 1.5rem;
-                color: var(--st-ok);
-            }
-            .settings-storage-meta.is-bad {
-                color: var(--st-danger);
-            }
-            .settings-storage-meta.is-warn {
-                color: var(--st-warn);
-            }
-            .settings-storage-actions-row {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 0.5rem;
-                margin-top: 0.75rem;
-            }
-            .settings-storage-form {
-                display: grid;
-                grid-template-columns: minmax(0, 1fr);
-                gap: 0.75rem;
-                align-items: end;
-            }
-            @media (min-width: 768px) {
-                .settings-storage-form {
-                    grid-template-columns: minmax(0, 1fr) auto auto;
-                }
-            }
-            .settings-storage-status {
-                border-radius: 0.75rem;
-                padding: 0.6rem 0.9rem;
-                font-size: 0.75rem;
-                line-height: 1.5rem;
-                margin-top: 0.6rem;
-                border: 1px solid var(--st-border);
-                color: var(--st-muted);
-                background: var(--st-surface-strong);
-            }
-            .settings-storage-status.is-ok {
-                color: var(--st-ok);
-                border-color: var(--st-ok);
-            }
-            .settings-storage-status.is-bad {
-                color: var(--st-danger);
-                border-color: var(--st-danger);
-            }
-            #settings-storage code {
-                font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-                font-size: 0.92em;
-                background: var(--st-code-bg);
-                border-radius: 0.3rem;
-                padding: 0.05rem 0.3rem;
-            }
-            /* 合并后的分组内部小标题：一组里放了几块原来独立的分区时，用它区分。
-               颜色走全局 --muted / --border，日间夜间都自动跟随，不硬编码。 */
-            .settings-subgroup {
-                padding-top: 0.25rem;
-            }
-            .settings-subgroup + .settings-subgroup {
-                padding-top: 1.25rem;
-                border-top: 1px dashed var(--border, rgba(148, 163, 184, 0.35));
-            }
-            .settings-subgroup-title {
-                font-size: 0.8rem;
-                font-weight: 700;
-                letter-spacing: 0.02em;
-                color: var(--muted, #94a3b8);
-                margin-bottom: 0.25rem;
-            }
-        </style>
         <div id="page-settings" class="page-panel module-page hidden space-y-6">            <div id="settings-section-navbar" class="settings-section-navbar">
                 <nav id="settings-section-nav" class="settings-section-nav" aria-label="设置分区导航"></nav>
                 <div class="settings-section-nav-actions">
@@ -790,12 +656,12 @@
                         </div>
                     </div>
                 </section>
-                <section id="settings-group-system" class="group-card settings-section-card" data-settings-section="system" data-settings-step="8" data-settings-title="系统与存储" data-settings-nav-label="系统与存储">
+                <section id="settings-group-system" class="group-card settings-section-card" data-settings-section="system" data-settings-step="8" data-settings-title="账号与存储" data-settings-nav-label="账号与存储">
                     <div class="settings-section-header">
                         <button type="button" class="settings-section-head" aria-expanded="false" aria-controls="settings-body-system">
                             <span class="settings-section-step" aria-hidden="true">8</span>
                             <span class="settings-section-heading">
-                                <span class="settings-section-title">系统与存储</span>
+                                <span class="settings-section-title">账号与存储</span>
                                 <span class="settings-section-summary" data-settings-summary="system"></span>
                             </span>
                             <span class="settings-section-chevron" aria-hidden="true">
@@ -804,14 +670,14 @@
                         </button>
                     </div>
                     <div id="settings-body-system" class="space-y-4 settings-section-body" hidden>
-                        <div id="settings-security" class="settings-subgroup space-y-4" data-settings-subgroup="security" data-settings-anchor="账号与密钥">
-                            <div class="settings-subgroup-title">账号、签名密钥与油猴脚本</div>
+                        <div id="settings-security" class="settings-subgroup space-y-4" data-settings-subgroup="security" data-settings-anchor="账号与安全">
+                            <div class="settings-subgroup-title">账号与安全</div>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <label class="block"><span class="text-xs text-slate-500">管理账号</span><input id="username" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1"></label>
-                                <label class="block"><span class="text-xs text-slate-500">管理密码</span><input id="password" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="留空保存不修改；已加密存储，不可查看"></label>
+                                <label class="block"><span class="text-xs text-slate-500">管理账号</span><input id="username" autocomplete="username" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1"></label>
+                                <label class="block"><span class="text-xs text-slate-500">管理密码</span><input id="password" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="留空不修改"></label>
                             </div>
                             <div class="text-xs text-slate-500 leading-6">
-                                管理密码只保存加密后的摘要、不能反查，所以没有「显示」按钮。留空保存表示不修改；要换密码就填写新密码后点「保存全部配置」。
+                                管理密码只保存加密后的摘要，不能反查，所以没有「显示」按钮；留空保存表示不修改。要换密码就填新密码后点顶部「保存全部配置」。
                             </div>
                             <label class="block">
                                 <span class="text-xs text-slate-500 inline-flex items-center gap-2">
@@ -821,45 +687,40 @@
                                 <input id="webhook_secret" type="password" autocomplete="new-password" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1" placeholder="建议 16 位以上随机字符串">
                                 <div class="mt-2 flex items-center gap-2 flex-wrap">
                                     <button type="button" onclick="generateWebhookSecret()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">随机生成密钥</button>
-                                    <span class="text-[11px] text-slate-500">生成后请点击“保存全部配置”。</span>
+                                    <span class="text-[11px] text-slate-500">生成后点顶部「保存全部配置」；已保存的密钥可用输入框后的「显示 / 复制」查看。</span>
                                 </div>
                             </label>
                             <div class="text-xs text-slate-500 leading-6">
-                                主要用于“油猴脚本导入磁力链接”的请求防伪；这是全站唯一的密钥，所有文件夹监控任务（含接收夹任务）共用它，脚本里配一次即可长期校验。未配置则不校验。
-                                <br>当前支持：`X-Webhook-Token` 或 `X-Webhook-Ts / X-Webhook-Nonce / X-Webhook-Sign`。
+                                这是全站唯一的密钥，油猴脚本和所有文件夹监控任务（含接收夹）共用它，脚本里配一次即可。未配置则不校验；请求头支持 <code class="font-mono">X-Webhook-Token</code>，或 <code class="font-mono">X-Webhook-Ts</code> / <code class="font-mono">X-Webhook-Nonce</code> / <code class="font-mono">X-Webhook-Sign</code>。
                             </div>
                             <details class="settings-help-fold">
                                 <summary>查看说明：油猴脚本和文件夹监控的关系</summary>
                                 <div class="settings-help-fold-body">
                                     <div class="settings-info-note-title">油猴脚本和文件夹监控的关系</div>
-                                    <div>油猴脚本里的“请求地址”填某个任务的 `/webhook/任务名`，脚本推送后就会绑定并触发这条任务；该任务要先开启 Webhook，且任务处于启用状态。</div>
-                                    <div>普通监控任务：“保存路径 savepath”是磁力离线下载到 115 的目标目录，会映射到 115 挂载前缀后和该任务的“扫描路径”匹配。只有保存路径落在扫描路径内，导入成功后才会自动刷新并生成 strm。</div>
-                                    <div>接收夹任务（可选，每个网盘一个）：接收夹是「分类前的中转文件夹」，也是新增的便捷入口——不想每次保存前先挑电影还是电视剧时，就先把磁力 / 分享统一落到这里；下载完成后自动识别类型，按接收夹自己的整理选项重命名，再搬到同一个网盘的电影 / 电视剧目标文件夹。不用它也没关系，照旧把保存路径填到分类监控任务的目录即可，两种用法可以并存。请求地址同样填 `/webhook/任务名`，保存路径填接收夹本身或它的子目录、留空即默认落到接收夹。内置的「接收」任务保留给 115；要用别的网盘，就在「文件夹监控」页点「新增接收夹」给它配一个（同一个网盘只能有一个，重复添加会被拦下）。</div>
-                                    <div>签名密钥只有一套：接收夹任务和普通监控任务共用上面这个 `webhook_secret`，不用为接收夹单独配密钥；两者的区别只是收到请求之后的处理流程不同。</div>
-                                    <div>“延迟”只控制导入成功后等待多久再刷新 / 整理，留 0 会使用任务自己的默认延迟；“名称”只方便在脚本里识别任务，不参与后台匹配。</div>
-                                    <div>保存路径统一填接收夹所在网盘根目录下的相对路径（115 上就是 115 根目录），例如 `接收`、`接收/子目录`。面板里选择的接收夹路径可能显示成 `/115/接收`，照抄进脚本也能识别，但推荐只写 `接收`。</div>
+                                    <div>脚本里的「请求地址」填某个任务的 <code>/webhook/任务名</code>；该任务要先开启 Webhook 并处于启用状态。</div>
+                                    <div>普通监控任务：保存路径是磁力离线下载到 115 的目标目录，要落在任务的扫描路径内，导入成功后才会自动刷新并生成 STRM。</div>
+                                    <div>接收夹任务（每个网盘一个，可选）：接收夹是「分类前的中转文件夹」，也是一个可选的便捷入口——不想每次保存前先挑电影还是电视剧时，就先把磁力 / 分享统一落到这里；下载完成后自动识别电影 / 电视剧，按整理选项重命名后再搬到同一个网盘的目标文件夹。不用它也可以，照旧把保存路径填到分类监控任务目录。内置「接收」任务保留给 115，别的网盘在「文件夹监控」页点「新增接收夹」配。</div>
+                                    <div>“延迟”只控制导入后等多久刷新 / 整理，留 0 用任务默认值；“名称”只方便在脚本里识别任务，不参与后台匹配。</div>
+                                    <div>保存路径填网盘根目录下的相对路径（例如 <code>接收</code>、<code>接收/子目录</code>）；面板里显示成 <code>/115/接收</code> 也能识别。</div>
                                 </div>
                             </details>
                             <div class="flex items-center gap-2 flex-wrap">
-                                <a href="/userscript/magnet-helper.user.js" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">
-                                    安装油猴脚本（115-media-hub助手）
+                                <a href="/userscript/magnet-helper.user.js" target="_blank" rel="noopener" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">
+                                    安装油猴脚本（115-media-hub 助手）
                                 </a>
-                                <span class="text-xs text-slate-500">点击后会打开脚本文本，Tampermonkey 会自动弹出安装提示。</span>
+                                <span class="text-xs text-slate-500">在新标签页打开脚本文本，Tampermonkey 会自动弹出安装提示；本页未保存的修改不会丢。</span>
                             </div>
                         </div>
-                        <div id="settings-storage" class="settings-subgroup space-y-4" data-settings-subgroup="storage" data-settings-anchor="本地存储位置">
-                            <div class="settings-subgroup-title">本地存储位置</div>
+                        <div id="settings-storage" class="settings-subgroup space-y-4" data-settings-subgroup="storage" data-settings-anchor="跨盘复制与暂存">
+                            <div class="settings-subgroup-title">跨盘复制与暂存</div>
                             <div class="text-xs text-slate-500 leading-6">
-                                跨盘复制（比如从 115 复制到其它网盘）时，大文件没法直接对传，会先完整下载到下面的目录，再上传到目标网盘，传完自动清理临时文件。所以这个目录要放在容量够大、剩余空间足够的盘上。
-                            </div>
-                            <div class="text-xs text-slate-500 leading-6">
-                                不配置也能用：默认放在 config 卷下的 <code class="font-mono">cross_copy_tmp</code> 目录。想换成容量更大的盘，就先把宿主机的目录挂载进容器（例如 <code class="font-mono">/mnt/hdd → /app/storage</code>），重建容器后回到这里点「更换目录」，扫出来的列表里会直接出现它，点一下就行，不用自己记路径。
+                                跨盘复制必须先把文件完整下载到暂存目录再上传，传完自动清理；目录要放在容量够大、剩余空间足够的盘上。不配置也能用：默认落在 config 卷下的 <code class="font-mono">cross_copy_tmp</code>。想换盘时，先在宿主机把目录挂进容器（例如 <code class="font-mono">/mnt/hdd → /app/storage</code>），重建容器后回到这里点「更换暂存目录」，在扫描出的列表里点选即可。推荐放在机械硬盘，减少固态硬盘的写入损耗。
                             </div>
 
                             <div class="settings-storage-card">
                                 <div class="settings-storage-card-head">
                                     <div class="settings-storage-card-title">当前暂存目录</div>
-                                    <button type="button" onclick="reloadStorageTempDir()" class="px-3 py-2 rounded-lg bg-slate-700/60 hover:bg-slate-600/60 text-xs">刷新</button>
+                                    <button type="button" onclick="reloadStorageTempDir()" class="px-3 py-2 rounded-lg bg-slate-700/60 hover:bg-slate-600/60 text-xs">刷新状态</button>
                                 </div>
                                 <div id="settings-storage-current" class="settings-storage-current">
                                     <div class="settings-storage-dir-path">读取中…</div>
@@ -867,36 +728,36 @@
                                 </div>
                                 <div id="settings-storage-warning" class="settings-storage-warning" hidden></div>
                                 <div class="settings-storage-actions-row">
-                                    <button type="button" onclick="toggleStorageTempDirForm()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">更换目录</button>
+                                    <button type="button" onclick="toggleStorageTempDirForm()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">更换暂存目录</button>
                                     <button type="button" id="settings-storage-reset" onclick="resetStorageTempDir()" class="hidden px-4 py-2 rounded-lg bg-slate-700/60 hover:bg-slate-600/60 text-xs">恢复默认目录</button>
                                 </div>
                             </div>
 
                             <div class="settings-storage-card">
                                 <div class="settings-storage-card-head">
-                                    <div class="settings-storage-card-title">临时文件清理策略</div>
-                                </div>
-                                <div class="settings-storage-hint">
-                                    跨盘复制下载到本目录的文件，按以下规则清理，不需要手动干预：
+                                    <div class="settings-storage-card-title">本地暂存清理规则（固定，不用配置）</div>
                                 </div>
                                 <div class="space-y-2">
                                     <div class="text-[11px] text-slate-500 leading-5">复制完成或失败后，本次下载的临时文件<strong class="text-slate-300">立即删除</strong>。</div>
-                                    <div class="text-[11px] text-slate-500 leading-5">容器被强行停止等异常中断留下的残留：启动时扫一遍，之后每 30 分钟再扫一遍，超过 24 小时没有更新的自动删除。</div>
-                                    <div class="text-[11px] text-slate-500 leading-5">取消或失败的任务会保留已下载的部分以便续传（重试接着下，不重复下载）；确定不需要了，到「任务中心」删掉该任务记录，临时文件会一起清掉。</div>
+                                    <div class="text-[11px] text-slate-500 leading-5">容器异常中断留下的残留：启动时扫一遍，之后每 30 分钟扫一遍，超过 24 小时没有更新的自动删除。</div>
+                                    <div class="text-[11px] text-slate-500 leading-5">取消或失败的任务会保留已下载的部分以便续传；确定不要了就到「任务中心」删掉任务记录，临时文件会一起清掉。</div>
                                 </div>
                             </div>
 
                             <div id="settings-storage-form-card" class="settings-storage-card" hidden>
                                 <div class="settings-storage-card-title">更换暂存目录</div>
                                 <div class="settings-storage-hint">
-                                    下面是容器里能用的目录，点一个选中再保存。列表带剩余空间，挂载了新盘只要重建容器、回来点「重新扫描」就能看到。
+                                    下面是容器里能用的目录，点一个选中再保存。列表带剩余空间，挂载了新盘只要重建容器、回来点「重新扫描挂载盘」就能看到。
+                                </div>
+                                <div class="settings-storage-hint">
+                                    <strong>这个保存按钮只保存暂存目录并立即生效</strong>，不会保存本页其他未保存的修改；账号、密钥、并发等仍要点顶部「保存全部配置」。
                                 </div>
                                 <div id="settings-storage-candidates" class="settings-storage-candidates">
                                     <div class="settings-storage-empty">正在扫描容器里的目录…</div>
                                 </div>
                                 <div class="settings-storage-actions-row">
-                                    <button type="button" onclick="saveStorageTempDir()" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">保存</button>
-                                    <button type="button" onclick="rescanStorageCandidates()" class="px-4 py-3 rounded-lg bg-slate-700/60 hover:bg-slate-600/60 text-sm">重新扫描</button>
+                                    <button type="button" onclick="saveStorageTempDir()" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">保存目录（立即生效）</button>
+                                    <button type="button" onclick="rescanStorageCandidates()" class="px-4 py-3 rounded-lg bg-slate-700/60 hover:bg-slate-600/60 text-sm">重新扫描挂载盘</button>
                                     <button type="button" onclick="toggleStorageTempDirForm()" class="px-4 py-3 rounded-lg bg-slate-700/60 hover:bg-slate-600/60 text-sm">取消</button>
                                 </div>
                                 <details class="settings-storage-manual">
@@ -906,7 +767,7 @@
                                             <span class="text-xs text-slate-500">容器内路径</span>
                                             <input id="settings-storage-dir-input" class="w-full bg-slate-900 border-slate-700 rounded-xl p-3 text-sm mt-1 font-mono" placeholder="例如 /app/storage/cross_copy_tmp">
                                         </label>
-                                        <button type="button" onclick="saveStorageTempDirFromInput()" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">用这个路径</button>
+                                        <button type="button" onclick="saveStorageTempDirFromInput()" class="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold">使用这个路径（立即生效）</button>
                                     </div>
                                     <div class="text-[11px] text-slate-500 mt-2 leading-5">
                                         填<strong class="text-slate-300">容器内</strong>的目录，不是宿主机的路径。把宿主机 <code class="font-mono">/mnt/hdd</code> 挂到容器 <code class="font-mono">/app/storage</code> 之后，这里要填 <code class="font-mono">/app/storage</code> 或它下面的子目录，填 <code class="font-mono">/mnt/hdd</code> 是找不到的。保存前会检查目录存在、能不能写；目录不存在时只在已挂载的盘里自动建，不会往容器临时层里建。
@@ -945,10 +806,10 @@
 
                             <div class="settings-storage-card">
                                 <div class="settings-storage-card-head">
-                                    <div class="settings-storage-card-title">夸克中转残留清理</div>
+                                    <div class="settings-storage-card-title">夸克中转残留清理（云端，不影响本地暂存）</div>
                                 </div>
                                 <div class="settings-storage-hint">
-                                    订阅跨盘补源会先把缺的集转存到夸克 <code class="font-mono">云下载/跨盘中转</code>。复制成功后中转副本会自动删；被取消或失败的任务为了能续传会先留着。这里按天兜底清理，防止它们长期占着夸克空间。
+                                    订阅跨盘补源会先把缺的集转存到夸克 <code class="font-mono">云下载/跨盘中转</code>。复制成功后中转副本会自动删；被取消或失败的任务为了能续传会先留着。这里按天兜底清理夸克网盘里的这些副本，防止长期占着夸克空间。
                                 </div>
                                 <div class="settings-storage-form">
                                     <label class="block min-w-0">

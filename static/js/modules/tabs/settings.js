@@ -218,14 +218,16 @@ function buildSettingsSectionSummary(key) {
                 : '代理未启用';
         }
         case 'system': {
-            const account = settingsValue('username') ? '账号已填' : '账号未填';
+            const accountName = String(settingsValue('username') || '').trim();
+            const account = accountName ? `账号 ${accountName}` : '账号未填';
             const secretConfigured = !!settingsValue('webhook_secret') || !!latestSettingsSensitiveMeta.webhook_secret;
             const dir = String(latestStorageState.dir || '').trim();
             let storage = '暂存目录读取中…';
             if (dir) {
                 const probe = latestStorageState.probe;
                 if (!probe?.ok) storage = '暂存目录不可用';
-                else storage = `${latestStorageState.isDefault ? '默认' : '自定义'}暂存 · 剩余 ${formatStorageBytes(probe.free_bytes)}`;
+                else if (String(latestStorageState.warning || '').trim()) storage = '暂存目录需注意';
+                else storage = `${latestStorageState.isDefault ? '默认暂存（config 卷）' : '自定义暂存'} · 剩余 ${formatStorageBytes(probe.free_bytes)}`;
             }
             return `${account} · ${secretConfigured ? '签名密钥已配置' : '签名密钥未配置'} · ${storage}`;
         }
